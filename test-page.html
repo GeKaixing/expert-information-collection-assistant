@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>达人信息测试页</title>
+    <style>
+      body {
+        max-width: 720px;
+        margin: 48px auto;
+        padding: 0 20px;
+        color: #111827;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        line-height: 1.7;
+      }
+
+      main {
+        border: 1px solid #d8dee4;
+        border-radius: 8px;
+        padding: 24px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>达人详情</h1>
+      <div class="flex flex-col justify-center">
+        <span class="font-medium text-[17px] mb-[2px] leading-[24px]">DPDP彩妆护肤店</span>
+        <div class="font-400 text-[14px] text-[rgba(0,0,0,0.3)] flex flex-row items-center leading-[20px]">
+          <div><span> 美妆</span></div>
+          <span class="ml-[8px] mr-[4px] text-[rgba(0,0,0,0.9)]">评分</span>
+          <div class="windows-score"><i>4.76</i><span>中</span></div>
+        </div>
+      </div>
+      <p>达人昵称：美歌学堂</p>
+      <creator-metrics></creator-metrics>
+      <button type="button" id="contact-button">联系</button>
+    </main>
+    <script>
+      customElements.define("creator-metrics", class extends HTMLElement {
+        connectedCallback() {
+          const root = this.attachShadow({ mode: "open" });
+          root.innerHTML = `
+            <section>
+              <div>总销量</div><div>81.9万</div>
+              <div>跟买人数</div><div>72.3万</div>
+              <div>回头客</div><div>4.0万</div>
+              <div>品类占比</div>
+              <div>运动户外</div><div>84.3%</div>
+              <div>个人护理</div><div>13.7%</div>
+              <div>美妆护肤</div><div>1.4%</div>
+              <div>带货销售额</div><div>￥200万-300万</div>
+              <div>客单价</div><div>￥100-300</div>
+              <div>粉丝数</div><div>10万-50万</div>
+              <h2>粉丝特征</h2>
+              <div>性别</div><div>女</div><div>占 91.3%</div>
+              <div>年龄</div><div>40岁-49岁</div><div>占 39.7%</div>
+              <div>地域</div><div>三线城市</div><div>占 22.4%</div>
+              <div>人群类别</div><div>小镇女</div><div>占 39%</div>
+              <div>购物偏好</div><div>教育培训</div><div>占 90%</div>
+              <div>购买力区间</div><div>￥50以下</div><div>占 93.1%</div>
+            </section>
+          `;
+        }
+      });
+
+      document.getElementById("contact-button").addEventListener("click", () => {
+        if (document.querySelector(".weui-desktop-popover")) {
+          return;
+        }
+
+        const popover = document.createElement("div");
+        popover.className = "weui-desktop-popover weui-desktop-popover_pos-up-center";
+        popover.style.width = "255px";
+        popover.innerHTML = `
+          <div class="weui-desktop-popover__inner">
+            <div class="weui-desktop-popover__desc">
+              <div class="flex flex-col gap-[12px] text-[rgba(0,0,0,0.9)] font-normal text-[14px]">
+                <div>可通过微信或电话联系带货者</div>
+                <div class="flex items-center">
+                  <span class="inline-block flex-nowrap mx-[4px]">Z13974101115</span>
+                </div>
+                <div class="flex items-center">
+                  <span class="inline-block flex-nowrap mx-[4px]">13533288384</span>
+                </div>
+                <div class="text-[rgba(0,0,0,0.55)]"> 今日还可查看 1 个带货者联系方式 </div>
+              </div>
+            </div>
+          </div>
+        `;
+        document.body.append(popover);
+      });
+    </script>
+  </body>
+</html>

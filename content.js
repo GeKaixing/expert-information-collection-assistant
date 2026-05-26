@@ -1,0 +1,1115 @@
+(function () {
+  const ROOT_ID = "creator-info-assistant-root";
+
+  if (document.getElementById(ROOT_ID)) {
+    return;
+  }
+
+  const labels = {
+    nickname: ["达人昵称", "昵称", "达人", "用户名", "账号名称", "名称"],
+    wechat: ["微信号", "微信", "VX", "wx", "wechat"],
+    phone: ["手机号", "手机", "联系电话", "电话", "联系方式"],
+    score: ["达人评分", "评分"],
+    salesAmount: ["带货销售额", "销售额", "成交金额", "GMV"],
+    averageOrderValue: ["客单价", "平均客单价"],
+    fansCount: ["粉丝数", "粉丝"],
+    fanProfile: ["粉丝特征", "粉丝画像", "粉丝人群"],
+    totalSales: ["总销量", "销量"],
+    buyerCount: ["跟买人数", "购买人数", "买家数"],
+    repeatCustomers: ["回头客", "复购人数", "回头客数", "复购率"],
+    categoryShare: ["品类占比", "类目占比", "品类分布", "类目分布"]
+  };
+
+  const generalValuePattern = "[^\\n，,。；;：:]{1,80}(?:[%万亿千kK+元件单人笔个])?";
+  const metricValuePattern = "[¥￥]?[\\d,.]+\\s*(?:[万亿千kKwW%元件单人笔个次+]{0,4})(?:\\s*[-~至到]\\s*[¥￥]?[\\d,.]+\\s*(?:[万亿千kKwW%元件单人笔个次+]{0,4}))?";
+  const storageKey = "creatorInfoAssistantLatest";
+  const followSheetUrl = "https://doc.weixin.qq.com/smartsheet/s3_Aa4ARwapACICNCRqsJ0K1RDCvkCii?scode=AOcASgcZAGE5q5pkbYAa4ARwapACI&tab=q979lj&viewId=vukaF8";
+  const debugEnabled = true;
+  let fillSheetInProgress = false;
+
+  function isWeixinSheetPage() {
+    return location.hostname === "doc.weixin.qq.com";
+  }
+
+  function storageGet(key) {
+    return new Promise((resolve) => {
+      if (typeof chrome === "undefined" || !chrome.storage || !chrome.storage.local) {
+        resolve(JSON.parse(localStorage.getItem(key) || "null"));
+        return;
+      }
+
+      chrome.storage.local.get(key, (result) => resolve(result[key] || null));
+    });
+  }
+
+  function storageSet(key, value) {
+    return new Promise((resolve) => {
+      if (typeof chrome === "undefined" || !chrome.storage || !chrome.storage.local) {
+        localStorage.setItem(key, JSON.stringify(value));
+        resolve();
+        return;
+      }
+
+      chrome.storage.local.set({ [key]: value }, resolve);
+    });
+  }
+
+  function debugLog(label, data) {
+    if (!debugEnabled) {
+      return;
+    }
+
+    console.log(`[CIA] ${label}`, data || "");
+  }
+
+  function normalizeText(value) {
+    return String(value || "")
+      .replace(/\u00a0/g, " ")
+      .replace(/[ \t]+/g, " ")
+      .replace(/\n{2,}/g, "\n")
+      .trim();
+  }
+
+  function getPageText() {
+    return normalizeText(getDeepText(document));
+  }
+
+  function getDeepText(root) {
+    const chunks = [];
+    const visitedRoots = new Set();
+
+    collectDeepText(root, chunks, visitedRoots);
+    return chunks.join("\n");
+  }
+
+  function collectDeepText(root, chunks, visitedRoots) {
+    if (!root || visitedRoots.has(root)) {
+      return;
+    }
+
+    visitedRoots.add(root);
+
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const text = normalizeText(node.nodeValue);
+        const parent = node.parentElement;
+
+        if (!text || !parent || parent.closest(`#${ROOT_ID}`)) {
+          return NodeFilter.FILTER_REJECT;
+        }
+
+        if (["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(parent.tagName)) {
+          return NodeFilter.FILTER_REJECT;
+        }
+
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    let textNode = walker.nextNode();
+
+    while (textNode) {
+      chunks.push(textNode.nodeValue);
+      textNode = walker.nextNode();
+    }
+
+    const elements = root.querySelectorAll ? Array.from(root.querySelectorAll("*")) : [];
+    for (const element of elements) {
+      if (element.shadowRoot) {
+        collectDeepText(element.shadowRoot, chunks, visitedRoots);
+      }
+    }
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }
+
+  function isVisible(node) {
+    if (!node || !node.getBoundingClientRect) {
+      return false;
+    }
+
+    const rect = node.getBoundingClientRect();
+    const style = window.getComputedStyle(node);
+    return (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      style.visibility !== "hidden" &&
+      style.display !== "none" &&
+      style.opacity !== "0"
+    );
+  }
+
+  function isInViewport(rect) {
+    return (
+      rect.left >= 0 &&
+      rect.top >= 0 &&
+      rect.right <= window.innerWidth &&
+      rect.bottom <= window.innerHeight
+    );
+  }
+
+  function findContactTrigger() {
+    const selectors = [
+      "button",
+      "a",
+      "[role='button']",
+      ".cursor-pointer",
+      "[class*='cursor-pointer']"
+    ];
+    const candidates = querySelectorAllDeep(selectors.join(",")).filter((node) => {
+      if (!isVisible(node) || node.closest(`#${ROOT_ID}`)) {
+        return false;
+      }
+
+      const text = normalizeText(node.innerText || node.textContent || "");
+      return /^(联系|点击联系|查看联系方式|联系带货者)$/.test(text);
+    });
+
+    return candidates[0] || null;
+  }
+
+  function hasVisibleContactPopover() {
+    return querySelectorAllDeep(".weui-desktop-popover")
+      .filter(isVisible)
+      .some((node) => {
+        const text = normalizeText(node.innerText || node.textContent || "");
+        return text.includes("可通过微信或电话联系") || /1[3-9]\d{9}/.test(text);
+      });
+  }
+
+  async function revealContactInfo() {
+    if (hasVisibleContactPopover()) {
+      return true;
+    }
+
+    const trigger = findContactTrigger();
+    if (!trigger) {
+      return false;
+    }
+
+    trigger.click();
+
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      if (hasVisibleContactPopover()) {
+        return true;
+      }
+
+      await sleep(100);
+    }
+
+    return false;
+  }
+
+  function getPopoverContactInfo() {
+    const visiblePopovers = querySelectorAllDeep(".weui-desktop-popover").filter(isVisible);
+
+    for (const popover of visiblePopovers) {
+      const values = Array.from(popover.querySelectorAll("span"))
+        .map((node) => cleanValue(node.textContent || ""))
+        .filter(Boolean);
+      const wechat = values.find((value) => /^[a-zA-Z][-_a-zA-Z0-9]{5,30}$/.test(value)) || "";
+      const phone = values.find((value) => /^(?:\+?86[-\s]?)?1[3-9]\d[-\s]?\d{4}[-\s]?\d{4}$/.test(value)) || "";
+
+      if (wechat || phone) {
+        return {
+          wechat,
+          phone: phone.replace(/^(?:\+?86[-\s]?)?/, "").replace(/[-\s]/g, "")
+        };
+      }
+    }
+
+    return { wechat: "", phone: "" };
+  }
+
+  function findByLabels(text, labelList, valuePattern) {
+    for (const label of labelList) {
+      const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const pattern = new RegExp(
+        `${escapedLabel}\\s*[:：]?\\s*(${valuePattern})`,
+        "i"
+      );
+      const match = text.match(pattern);
+
+      if (match && match[1]) {
+        return cleanValue(match[1]);
+      }
+    }
+
+    return "";
+  }
+
+  function cleanValue(value) {
+    return normalizeText(value)
+      .replace(/[，,。；;].*$/, "")
+      .replace(/\s{2,}.*/, "")
+      .trim();
+  }
+
+  function findMetricByLabels(text, labelList) {
+    return findByLabels(text, labelList, metricValuePattern) || findLineValue(text, labelList);
+  }
+
+  function findTextByLabels(text, labelList) {
+    return findByLabels(text, labelList, generalValuePattern) || findLineValue(text, labelList);
+  }
+
+  function getTextLines(text) {
+    return normalizeText(text)
+      .split("\n")
+      .map((line) => cleanValue(line))
+      .filter(Boolean);
+  }
+
+  function findLineValue(text, labelList) {
+    const lines = getTextLines(text);
+
+    for (const label of labelList) {
+      const index = lines.findIndex((line) => line === label || line.endsWith(label));
+
+      if (index < 0) {
+        continue;
+      }
+
+      const value = lines[index + 1] || "";
+      const percent = lines[index + 2] && /^(?:占\s*)?[\d.]+%$/.test(lines[index + 2]) ? lines[index + 2] : "";
+
+      if (value && !labelList.includes(value)) {
+        return percent ? `${value} ${percent}` : value;
+      }
+    }
+
+    return "";
+  }
+
+  function findFanProfile(text) {
+    const lines = getTextLines(text);
+    const start = lines.findIndex((line) => line.includes("粉丝特征"));
+
+    if (start < 0) {
+      return "";
+    }
+
+    const profileLabels = ["性别", "年龄", "地域", "人群类别", "购物偏好", "购买力区间"];
+    const parts = [];
+
+    for (const label of profileLabels) {
+      const index = lines.findIndex((line, lineIndex) => lineIndex > start && line === label);
+
+      if (index < 0) {
+        continue;
+      }
+
+      const value = lines[index + 1] || "";
+      const percent = lines[index + 2] && /^(?:占\s*)?[\d.]+%$/.test(lines[index + 2]) ? lines[index + 2] : "";
+
+      if (value) {
+        parts.push(`${label}：${value}${percent ? `（${percent}）` : ""}`);
+      }
+    }
+
+    return parts.join("；");
+  }
+
+  function isPercentText(value) {
+    return /^(?:占\s*)?[\d.]+%$/.test(value);
+  }
+
+  function formatCategoryShare(category, percent) {
+    return [category, percent].filter(Boolean).join(" ");
+  }
+
+  function findCategoryShares(text) {
+    const lines = getTextLines(text);
+    const start = lines.findIndex((line) =>
+      labels.categoryShare.some((label) => line === label || line.endsWith(label))
+    );
+
+    if (start < 0) {
+      return ["", "", ""];
+    }
+
+    const stopLabels = [
+      ...labels.salesAmount,
+      ...labels.averageOrderValue,
+      ...labels.fansCount,
+      ...labels.fanProfile,
+      ...labels.totalSales,
+      ...labels.buyerCount,
+      ...labels.repeatCustomers,
+      "带货渠道",
+      "联系",
+      "邀请带货"
+    ];
+    const shares = [];
+
+    for (let index = start + 1; index < lines.length && shares.length < 3; index += 1) {
+      const line = lines[index];
+
+      if (stopLabels.includes(line)) {
+        break;
+      }
+
+      const inlineMatch = line.match(/^(.+?)\s*((?:占\s*)?[\d.]+%)$/);
+      if (inlineMatch) {
+        shares.push(formatCategoryShare(inlineMatch[1], inlineMatch[2]));
+        continue;
+      }
+
+      const nextLine = lines[index + 1] || "";
+      if (line && isPercentText(nextLine)) {
+        shares.push(formatCategoryShare(line, nextLine));
+        index += 1;
+      }
+    }
+
+    return [shares[0] || "", shares[1] || "", shares[2] || ""];
+  }
+
+  function findScoreInDom() {
+    const scoreLabel = querySelectorAllDeep("*").find((node) => {
+      if (!isVisible(node) || node.closest(`#${ROOT_ID}`)) {
+        return false;
+      }
+
+      return cleanValue(node.textContent || "") === "评分";
+    });
+
+    if (!scoreLabel || !scoreLabel.parentElement) {
+      return "";
+    }
+
+    const scoreText = normalizeText(scoreLabel.parentElement.innerText || scoreLabel.parentElement.textContent || "");
+    const scoreMatch = scoreText.match(/评分\s*([0-5](?:\.\d{1,2})?)/);
+
+    if (scoreMatch) {
+      return scoreMatch[1];
+    }
+
+    const nearbyText = normalizeText(scoreLabel.parentElement.parentElement ? scoreLabel.parentElement.parentElement.innerText : "");
+    const nearbyMatch = nearbyText.match(/评分\s*([0-5](?:\.\d{1,2})?)/);
+    return nearbyMatch ? nearbyMatch[1] : "";
+  }
+
+  function extractCreatorInfo() {
+    const text = getPageText();
+    const popoverInfo = getPopoverContactInfo();
+    const phoneMatch = text.match(/(?:^|[^\w])(?:\+?86[-\s]?)?(1[3-9]\d[-\s]?\d{4}[-\s]?\d{4})/);
+    const wechat =
+      popoverInfo.wechat ||
+      findByLabels(text, labels.wechat, "[a-zA-Z][-_a-zA-Z0-9]{5,30}") ||
+      ((text.match(/\b(wxid_[a-zA-Z0-9]{6,32})\b/i) || [])[1] || "");
+    const nickname =
+      findNicknameInDom() ||
+      findByLabels(text, labels.nickname, "[^\\n，,。；;：:]{2,30}") ||
+      findNearbyNickname(text) ||
+      document.title.replace(/[-_|].*$/, "").trim();
+    const categoryShares = findCategoryShares(text);
+
+    return {
+      nickname,
+      wechat,
+      phone: popoverInfo.phone || (phoneMatch ? phoneMatch[1].replace(/[-\s]/g, "") : ""),
+      score: findScoreInDom() || findMetricByLabels(text, labels.score),
+      salesAmount: findMetricByLabels(text, labels.salesAmount),
+      averageOrderValue: findMetricByLabels(text, labels.averageOrderValue),
+      fansCount: findMetricByLabels(text, labels.fansCount),
+      fanProfile: findFanProfile(text) || findTextByLabels(text, labels.fanProfile),
+      totalSales: findMetricByLabels(text, labels.totalSales),
+      buyerCount: findMetricByLabels(text, labels.buyerCount),
+      repeatCustomers: findMetricByLabels(text, labels.repeatCustomers),
+      categoryShare1: categoryShares[0],
+      categoryShare2: categoryShares[1],
+      categoryShare3: categoryShares[2],
+      sourceUrl: location.href,
+      capturedAt: new Date().toLocaleString()
+    };
+  }
+
+  function findNicknameInDom() {
+    const profileContainers = querySelectorAllDeep("div").filter((node) => {
+      const className = String(node.className || "");
+      return (
+        className.includes("flex") &&
+        className.includes("flex-col") &&
+        className.includes("justify-center")
+      );
+    });
+
+    for (const container of profileContainers) {
+      const directSpan = Array.from(container.children).find(
+        (child) =>
+          child.tagName === "SPAN" &&
+          String(child.className || "").includes("font-medium")
+      );
+      const nickname = cleanNicknameText(directSpan ? directSpan.textContent : "");
+
+      if (nickname) {
+        return nickname;
+      }
+    }
+
+    return "";
+  }
+
+  function querySelectorAllDeep(selector, root = document) {
+    const matches = [];
+    const nodes = Array.from(root.querySelectorAll(selector));
+    const allNodes = Array.from(root.querySelectorAll("*"));
+
+    matches.push(...nodes);
+
+    for (const node of allNodes) {
+      if (node.shadowRoot) {
+        matches.push(...querySelectorAllDeep(selector, node.shadowRoot));
+      }
+    }
+
+    return matches;
+  }
+
+  function cleanNicknameText(value) {
+    const nickname = cleanValue(value);
+
+    if (!nickname || nickname.length > 40) {
+      return "";
+    }
+
+    return nickname;
+  }
+
+  function findNearbyNickname(text) {
+    const knownContactIndex = Math.min(
+      ...["微信", "微信号", "手机号", "电话", "联系方式"]
+        .map((word) => text.indexOf(word))
+        .filter((index) => index >= 0)
+    );
+
+    if (!Number.isFinite(knownContactIndex)) {
+      return "";
+    }
+
+    const beforeContact = text.slice(Math.max(0, knownContactIndex - 120), knownContactIndex);
+    const lines = beforeContact
+      .split("\n")
+      .map((line) => cleanValue(line))
+      .filter((line) => line.length >= 2 && line.length <= 30);
+
+    return lines[lines.length - 1] || "";
+  }
+
+  function createField(id, label, value, placeholder) {
+    const field = document.createElement("label");
+    field.className = "cia-field";
+    field.htmlFor = id;
+
+    const caption = document.createElement("span");
+    caption.textContent = label;
+
+    const input = document.createElement("input");
+    input.id = id;
+    input.value = value || "";
+    input.placeholder = placeholder || "";
+
+    field.append(caption, input);
+    return field;
+  }
+
+  function createButton(className, text) {
+    const button = document.createElement("button");
+    button.className = className;
+    button.type = "button";
+    button.textContent = text;
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+    return button;
+  }
+
+  function copyFormData(form) {
+    const data = {
+      "达人昵称": form.querySelector("#cia-nickname").value.trim(),
+      "微信号": form.querySelector("#cia-wechat").value.trim(),
+      "手机号": form.querySelector("#cia-phone").value.trim(),
+      "达人评分": form.querySelector("#cia-score").value.trim(),
+      "带货销售额": form.querySelector("#cia-sales-amount").value.trim(),
+      "客单价": form.querySelector("#cia-average-order-value").value.trim(),
+      "粉丝数": form.querySelector("#cia-fans-count").value.trim(),
+      "粉丝特征": form.querySelector("#cia-fan-profile").value.trim(),
+      "总销量": form.querySelector("#cia-total-sales").value.trim(),
+      "跟买人数": form.querySelector("#cia-buyer-count").value.trim(),
+      "回头客": form.querySelector("#cia-repeat-customers").value.trim(),
+      "品类占比1": form.querySelector("#cia-category-share-1").value.trim(),
+      "品类占比2": form.querySelector("#cia-category-share-2").value.trim(),
+      "品类占比3": form.querySelector("#cia-category-share-3").value.trim(),
+      "来源页面": form.querySelector("#cia-source-url").value.trim(),
+      "采集时间": form.querySelector("#cia-captured-at").value.trim()
+    };
+
+    return Object.entries(data)
+      .map(([key, value]) => `${key}：${value}`)
+      .join("\n");
+  }
+
+  function createSheetRow(info) {
+    const contact = [info.wechat, info.phone].filter(Boolean).join(" / ");
+    const values = [
+      info.nickname,
+      "",
+      "",
+      contact,
+      info.wechat,
+      info.phone,
+      info.score,
+      info.salesAmount,
+      info.averageOrderValue,
+      info.fansCount,
+      info.fanProfile,
+      info.totalSales,
+      info.buyerCount,
+      info.repeatCustomers,
+      info.categoryShare1,
+      info.categoryShare2,
+      info.categoryShare3,
+      info.sourceUrl,
+      info.capturedAt
+    ];
+
+    return values.map((value) => String(value || "").replace(/\t/g, " ").replace(/\n/g, " ")).join("\t");
+  }
+
+  async function saveLatestInfo(info) {
+    await storageSet(storageKey, {
+      ...info,
+      sheetRow: createSheetRow(info)
+    });
+  }
+
+  async function copyText(text) {
+    await navigator.clipboard.writeText(text);
+  }
+
+  function dispatchPaste(text) {
+    const target = document.activeElement && document.activeElement !== document.body
+      ? document.activeElement
+      : document;
+    let handled = false;
+
+    try {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      const event = new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: data
+      });
+
+      handled = !target.dispatchEvent(event);
+
+      if (!handled && target !== document) {
+        handled = !document.dispatchEvent(event);
+      }
+    } catch (error) {
+      handled = false;
+    }
+
+    if (!handled && document.queryCommandSupported && document.queryCommandSupported("insertText")) {
+      handled = document.execCommand("insertText", false, text);
+    }
+
+    return handled;
+  }
+
+  async function fillSheet(status) {
+    if (fillSheetInProgress) {
+      debugLog("fill skipped: already in progress");
+      return;
+    }
+
+    fillSheetInProgress = true;
+
+    const info = await storageGet(storageKey);
+
+    if (!info || !info.sheetRow) {
+      status.textContent = "还没有最新达人数据，请先在微信小店页面采集一次";
+      fillSheetInProgress = false;
+      return;
+    }
+
+    try {
+      await copyText(info.sheetRow);
+      const focused = await focusNewSheetRowFromToolbar();
+
+      if (!focused) {
+        status.textContent = "没有找到屏幕内的顶部“添加一行”按钮，已复制表格行";
+        return;
+      }
+
+      const pasted = dispatchPaste(info.sheetRow);
+      status.textContent = pasted
+        ? `已尝试填入：${info.nickname || "未命名达人"}`
+        : `已复制表格行，请点击第一格后按 Cmd+V：${info.nickname || "未命名达人"}`;
+    } finally {
+      window.setTimeout(() => {
+        fillSheetInProgress = false;
+      }, 1000);
+    }
+  }
+
+  function clickAt(x, y) {
+    const target = document.elementFromPoint(x, y);
+
+    if (!target) {
+      return false;
+    }
+
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+      target.dispatchEvent(new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: y,
+        view: window
+      }));
+    }
+
+    return true;
+  }
+
+  function clickElement(node) {
+    if (!node) {
+      return false;
+    }
+
+    const rect = node.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    debugLog("clickElement", {
+      tag: node.tagName,
+      className: String(node.className || ""),
+      ariaLabel: node.getAttribute("aria-label"),
+      title: node.getAttribute("title"),
+      text: cleanValue(node.textContent || ""),
+      rect: {
+        left: Math.round(rect.left),
+        top: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height)
+      },
+      x: Math.round(x),
+      y: Math.round(y)
+    });
+
+    try {
+      node.dispatchEvent(new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: y,
+        view: window
+      }));
+    } catch (error) {
+      return clickAt(x, y);
+    }
+
+    return true;
+  }
+
+  function getSheetAddRowTarget() {
+    const ariaButton = Array.from(document.querySelectorAll('[aria-label="添加一行"]'))
+      .find((node) => {
+        const rect = node.getBoundingClientRect();
+        return isVisible(node) && isInViewport(rect);
+      });
+
+    if (ariaButton) {
+      debugLog("add-row target: aria", describeNode(ariaButton));
+      return { node: ariaButton };
+    }
+
+    const toolbarButton = Array.from(document.querySelectorAll("button,[role='button'],div,span"))
+      .map((node) => {
+        const rect = node.getBoundingClientRect();
+        return {
+          node,
+          rect,
+          text: cleanValue(node.textContent || node.getAttribute("aria-label") || node.getAttribute("title") || "")
+        };
+      })
+      .filter(({ rect, text }) =>
+        text.includes("添加一行") &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        isInViewport(rect) &&
+        rect.top >= 90 &&
+        rect.top <= 150
+      )
+      .sort((a, b) => (a.rect.width * a.rect.height) - (b.rect.width * b.rect.height))[0];
+
+    if (toolbarButton) {
+      debugLog("add-row target: toolbar text", describeNode(toolbarButton.node));
+      return {
+        node: toolbarButton.node,
+        x: toolbarButton.rect.left + toolbarButton.rect.width / 2,
+        y: toolbarButton.rect.top + toolbarButton.rect.height / 2
+      };
+    }
+
+    return null;
+  }
+
+  function findVisibleTextElement(text) {
+    return Array.from(document.querySelectorAll("button,[role='button'],div,span"))
+      .find((node) => cleanValue(node.textContent || "").includes(text) && isVisible(node));
+  }
+
+  function describeNode(node) {
+    if (!node) {
+      return null;
+    }
+
+    const rect = node.getBoundingClientRect();
+    return {
+      tag: node.tagName,
+      className: String(node.className || ""),
+      ariaLabel: node.getAttribute("aria-label"),
+      title: node.getAttribute("title"),
+      text: cleanValue(node.textContent || ""),
+      rect: {
+        left: Math.round(rect.left),
+        top: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height)
+      }
+    };
+  }
+
+  function getSheetRowCandidates(headerRect) {
+    return Array.from(document.querySelectorAll("div,span"))
+      .map((node) => {
+        const rect = node.getBoundingClientRect();
+        const text = cleanValue(node.textContent || "");
+        return {
+          number: /^\d+$/.test(text) ? Number(text) : NaN,
+          rect,
+          text
+        };
+      })
+      .filter(({ number, rect }) =>
+        Number.isFinite(number) &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.width <= 80 &&
+        rect.height <= 48 &&
+        rect.top >= 140 &&
+        rect.top <= window.innerHeight - 80 &&
+        (!headerRect || (rect.left < headerRect.left && rect.left >= headerRect.left - 120))
+      );
+  }
+
+  function getMaxVisibleRowNumber() {
+    const nicknameHeader = findVisibleTextElement("达人昵称");
+    const headerRect = nicknameHeader ? nicknameHeader.getBoundingClientRect() : null;
+    const row = getSheetRowCandidates(headerRect)
+      .sort((a, b) => b.number - a.number)[0];
+
+    return row ? row.number : 0;
+  }
+
+  function getSheetRowDebugInfo() {
+    const nicknameHeader = findVisibleTextElement("达人昵称");
+    const headerRect = nicknameHeader ? nicknameHeader.getBoundingClientRect() : null;
+
+    return {
+      header: headerRect ? {
+        left: Math.round(headerRect.left),
+        top: Math.round(headerRect.top),
+        width: Math.round(headerRect.width),
+        height: Math.round(headerRect.height)
+      } : null,
+      rows: getSheetRowCandidates(headerRect)
+        .map((row) => ({
+          number: row.number,
+          text: row.text,
+          rect: {
+            left: Math.round(row.rect.left),
+            top: Math.round(row.rect.top),
+            width: Math.round(row.rect.width),
+            height: Math.round(row.rect.height)
+          }
+        }))
+        .sort((a, b) => a.rect.top - b.rect.top)
+    };
+  }
+
+  function getNewSheetCellPoint() {
+    const nicknameHeader = findVisibleTextElement("达人昵称");
+    const headerRect = nicknameHeader ? nicknameHeader.getBoundingClientRect() : null;
+    const rowNumberCandidates = getSheetRowCandidates(headerRect);
+    const firstRow = (
+      rowNumberCandidates
+        .filter((row) => row.number === 1)
+        .sort((a, b) => a.rect.top - b.rect.top)[0] ||
+      rowNumberCandidates.sort((a, b) => a.rect.top - b.rect.top)[0]
+    );
+    const x = headerRect
+      ? headerRect.left + Math.min(Math.max(headerRect.width / 2, 48), 140)
+      : Math.min(Math.max(window.innerWidth * 0.2, 280), window.innerWidth - 40);
+    const y = firstRow
+      ? firstRow.rect.top + firstRow.rect.height / 2
+      : Math.min(250, window.innerHeight - 80);
+
+    debugLog("target cell point", {
+      firstRow: firstRow ? {
+        number: firstRow.number,
+        text: firstRow.text,
+        rect: {
+          left: Math.round(firstRow.rect.left),
+          top: Math.round(firstRow.rect.top),
+          width: Math.round(firstRow.rect.width),
+          height: Math.round(firstRow.rect.height)
+        }
+      } : null,
+      x: Math.round(x),
+      y: Math.round(y)
+    });
+
+    return { x, y };
+  }
+
+  async function focusNewSheetRowFromToolbar() {
+    const addTarget = getSheetAddRowTarget();
+
+    if (!addTarget) {
+      return false;
+    }
+
+    debugLog("before add rows", getSheetRowDebugInfo());
+    const rowNumberBeforeAdd = getMaxVisibleRowNumber();
+    debugLog("before add max row", rowNumberBeforeAdd);
+
+    if (addTarget.node) {
+      clickElement(addTarget.node);
+    } else {
+      clickAt(addTarget.x, addTarget.y);
+    }
+
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await sleep(100);
+
+      if (getMaxVisibleRowNumber() > rowNumberBeforeAdd) {
+        break;
+      }
+    }
+
+    debugLog("after add rows", getSheetRowDebugInfo());
+    await sleep(150);
+    debugLog("after focus active element", describeNode(document.activeElement));
+    return true;
+  }
+
+  async function addCurrentCreatorToSheet(status) {
+    if (status) {
+      status.textContent = "正在采集并打开达人跟进表...";
+    }
+
+    const sheetWindow = window.open(followSheetUrl, "_blank");
+
+    await revealContactInfo();
+
+    const info = extractCreatorInfo();
+    const payload = {
+      ...info,
+      sheetRow: createSheetRow(info)
+    };
+
+    await storageSet(storageKey, payload);
+    await copyText(payload.sheetRow).catch(() => {});
+
+    if (!sheetWindow && status) {
+      status.textContent = "浏览器拦截了打开表格，已复制表格行，请手动打开达人跟进表粘贴";
+      return;
+    }
+
+    if (status) {
+      status.textContent = `已打开达人跟进表并复制数据：${info.nickname || "未命名达人"}`;
+    }
+  }
+
+  async function mountSheetAssistant() {
+    const root = document.createElement("div");
+    root.id = ROOT_ID;
+
+    const button = createButton("cia-floating-button", "填表");
+    const panel = document.createElement("section");
+    panel.className = "cia-panel";
+    panel.setAttribute("aria-label", "达人信息填表工具");
+
+    const title = document.createElement("h2");
+    title.textContent = "填入达人数据";
+
+    const hint = document.createElement("p");
+    hint.className = "cia-status";
+    hint.textContent = "点击“填入表格”后，会点击顶部“添加一行”，然后直接填入当前焦点行。";
+
+    const latest = document.createElement("p");
+    latest.className = "cia-status";
+
+    const actions = document.createElement("div");
+    actions.className = "cia-actions";
+
+    const fillButton = createButton("", "填入表格");
+    const copyRowButton = createButton("", "复制表格行");
+    const status = document.createElement("p");
+    status.className = "cia-status";
+    status.setAttribute("role", "status");
+
+    actions.append(fillButton, copyRowButton);
+    panel.append(title, hint, latest, actions, status);
+    root.append(panel, button);
+    document.documentElement.append(root);
+
+    button.addEventListener("click", async () => {
+      const isOpen = panel.classList.toggle("cia-panel-open");
+      if (!isOpen) {
+        return;
+      }
+
+      const info = await storageGet(storageKey);
+      latest.textContent = info ? `最新数据：${info.nickname || "未命名达人"}` : "还没有最新达人数据";
+      status.textContent = "";
+    });
+    fillButton.addEventListener("click", () => fillSheet(status));
+    copyRowButton.addEventListener("click", async () => {
+      const info = await storageGet(storageKey);
+
+      if (!info || !info.sheetRow) {
+        status.textContent = "还没有最新达人数据，请先在微信小店页面采集一次";
+        return;
+      }
+
+      await copyText(info.sheetRow);
+      status.textContent = "已复制表格行，可直接在第一格粘贴";
+    });
+
+  }
+
+  async function togglePanel(panel, form, status) {
+    const isOpen = panel.classList.toggle("cia-panel-open");
+
+    if (isOpen) {
+      if (status) {
+        status.textContent = "正在获取联系方式...";
+      }
+
+      await revealContactInfo();
+
+      const info = extractCreatorInfo();
+      await saveLatestInfo(info);
+      form.querySelector("#cia-nickname").value = info.nickname;
+      form.querySelector("#cia-wechat").value = info.wechat;
+      form.querySelector("#cia-phone").value = info.phone;
+      form.querySelector("#cia-score").value = info.score;
+      form.querySelector("#cia-sales-amount").value = info.salesAmount;
+      form.querySelector("#cia-average-order-value").value = info.averageOrderValue;
+      form.querySelector("#cia-fans-count").value = info.fansCount;
+      form.querySelector("#cia-fan-profile").value = info.fanProfile;
+      form.querySelector("#cia-total-sales").value = info.totalSales;
+      form.querySelector("#cia-buyer-count").value = info.buyerCount;
+      form.querySelector("#cia-repeat-customers").value = info.repeatCustomers;
+      form.querySelector("#cia-category-share-1").value = info.categoryShare1;
+      form.querySelector("#cia-category-share-2").value = info.categoryShare2;
+      form.querySelector("#cia-category-share-3").value = info.categoryShare3;
+      form.querySelector("#cia-source-url").value = info.sourceUrl;
+      form.querySelector("#cia-captured-at").value = info.capturedAt;
+
+      if (status) {
+        status.textContent = info.wechat || info.phone ? "已获取当前页面信息" : "未找到联系方式，请确认已点击联系";
+      }
+    }
+  }
+
+  function mount() {
+    if (isWeixinSheetPage()) {
+      mountSheetAssistant();
+      return;
+    }
+
+    const root = document.createElement("div");
+    root.id = ROOT_ID;
+
+    const button = document.createElement("button");
+    button.className = "cia-floating-button";
+    button.type = "button";
+    button.textContent = "采集";
+
+    const panel = document.createElement("section");
+    panel.className = "cia-panel";
+    panel.setAttribute("aria-label", "达人信息采集表单");
+
+    const title = document.createElement("h2");
+    title.textContent = "达人信息";
+
+    const form = document.createElement("form");
+    form.className = "cia-form";
+    form.append(
+      createField("cia-nickname", "达人昵称", "", "例如：美歌学堂"),
+      createField("cia-wechat", "微信号", "", "例如：wxid_hkyiwlyjr9xy12"),
+      createField("cia-phone", "手机号", "", "例如：18948162148"),
+      createField("cia-score", "达人评分", "", "例如：4.76"),
+      createField("cia-sales-amount", "带货销售额", "", "例如：23.5万"),
+      createField("cia-average-order-value", "客单价", "", "例如：89元"),
+      createField("cia-fans-count", "粉丝数", "", "例如：12.8万"),
+      createField("cia-fan-profile", "粉丝特征", "", "例如：女性 25-34岁"),
+      createField("cia-total-sales", "总销量", "", "例如：2.1万件"),
+      createField("cia-buyer-count", "跟买人数", "", "例如：836人"),
+      createField("cia-repeat-customers", "回头客", "", "例如：18%"),
+      createField("cia-category-share-1", "品类占比1", "", "例如：运动户外 84.3%"),
+      createField("cia-category-share-2", "品类占比2", "", "例如：个人护理 13.7%"),
+      createField("cia-category-share-3", "品类占比3", "", "例如：美妆护肤 1.4%"),
+      createField("cia-source-url", "来源页面", "", ""),
+      createField("cia-captured-at", "采集时间", "", "")
+    );
+
+    const actions = document.createElement("div");
+    actions.className = "cia-actions";
+
+    const refreshButton = document.createElement("button");
+    refreshButton.type = "button";
+    refreshButton.textContent = "重新获取";
+
+    const copyButton = document.createElement("button");
+    copyButton.type = "button";
+    copyButton.textContent = "复制信息";
+
+    const addToSheetButton = document.createElement("button");
+    addToSheetButton.type = "button";
+    addToSheetButton.textContent = "添加到达人跟进表";
+
+    const status = document.createElement("p");
+    status.className = "cia-status";
+    status.setAttribute("role", "status");
+
+    actions.append(refreshButton, copyButton, addToSheetButton);
+    panel.append(title, form, actions, status);
+    root.append(panel, button);
+    document.documentElement.append(root);
+
+    button.addEventListener("click", () => togglePanel(panel, form, status));
+    refreshButton.addEventListener("click", async () => {
+      panel.classList.remove("cia-panel-open");
+      await togglePanel(panel, form, status);
+    });
+    copyButton.addEventListener("click", async () => {
+      const text = copyFormData(form);
+
+      try {
+        await copyText(text);
+        status.textContent = "已复制到剪贴板";
+      } catch (error) {
+        status.textContent = "复制失败，请手动选择表单内容";
+      }
+    });
+    addToSheetButton.addEventListener("click", () => addCurrentCreatorToSheet(status));
+  }
+
+  mount();
+})();
