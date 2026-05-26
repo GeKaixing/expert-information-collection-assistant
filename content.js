@@ -925,8 +925,6 @@
       status.textContent = "正在采集并打开达人跟进表...";
     }
 
-    const sheetWindow = window.open(followSheetUrl, "_blank");
-
     await revealContactInfo();
 
     const info = extractCreatorInfo();
@@ -936,7 +934,10 @@
     };
 
     await storageSet(storageKey, payload);
+    await storageSet(storageKey + "_autoFill", true);
     await copyText(payload.sheetRow).catch(() => {});
+
+    const sheetWindow = window.open(followSheetUrl, "_blank");
 
     if (!sheetWindow && status) {
       status.textContent = "浏览器拦截了打开表格，已复制表格行，请手动打开达人跟进表粘贴";
@@ -944,7 +945,7 @@
     }
 
     if (status) {
-      status.textContent = `已打开达人跟进表并复制数据：${info.nickname || "未命名达人"}`;
+      status.textContent = `已打开达人跟进表并自动填入：${info.nickname || "未命名达人"}`;
     }
   }
 
@@ -1003,6 +1004,33 @@
       await copyText(info.sheetRow);
       status.textContent = "已复制表格行，可直接在第一格粘贴";
     });
+
+    // Auto-fill when opened from 添加到达人跟进表
+    (async () => {
+      const autoFill = await storageGet(storageKey + "_autoFill");
+      if (autoFill) {
+        await storageSet(storageKey + "_autoFill", false);
+        // Wait for sheet DOM key element to appear
+        for (let attempt = 0; attempt < 60; attempt++) {
+          const addBtn = document.querySelector('[aria-label="添加一行"]') ||
+            Array.from(document.querySelectorAll("button,[role='button']")).find(
+              (n) => cleanValue(n.textContent || "").includes("添加一行")
+            );
+          if (addBtn) break;
+          await sleep(300);
+        }
+        // Wait for data to be synced
+        for (let attempt = 0; attempt < 30; attempt++) {
+          const info = await storageGet(storageKey);
+          if (info && info.sheetRow) break;
+          await sleep(200);
+        }
+        status.textContent = "正在自动填入...";
+        // Small delay for Vue reactivity
+        await sleep(800);
+        await fillSheet(status);
+      }
+    })();
 
   }
 
