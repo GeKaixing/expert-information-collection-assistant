@@ -629,6 +629,35 @@
     });
   }
 
+  function readFormInfo() {
+    const g = (id) => (document.querySelector(id)?.value || "").trim();
+    return {
+      nickname: g("#cia-nickname"),
+      wechat: g("#cia-wechat"),
+      phone: g("#cia-phone"),
+      score: g("#cia-score"),
+      salesAmount: g("#cia-sales-amount"),
+      averageOrderValue: g("#cia-average-order-value"),
+      fansCount: g("#cia-fans-count"),
+      cooperationMethod: g("#cia-cooperation-method"),
+      fanProfileGender: g("#cia-fan-profile-gender"),
+      fanProfileAge: g("#cia-fan-profile-age"),
+      fanProfileRegion: g("#cia-fan-profile-region"),
+      fanProfileDemographic: g("#cia-fan-profile-demographic"),
+      fanProfileShopping: g("#cia-fan-profile-shopping"),
+      fanProfilePurchasing: g("#cia-fan-profile-purchasing"),
+      fanProfile: g("#cia-fan-profile"),
+      totalSales: g("#cia-total-sales"),
+      buyerCount: g("#cia-buyer-count"),
+      repeatCustomers: g("#cia-repeat-customers"),
+      categoryShare1: g("#cia-category-share-1"),
+      categoryShare2: g("#cia-category-share-2"),
+      categoryShare3: g("#cia-category-share-3"),
+      sourceUrl: g("#cia-source-url"),
+      capturedAt: g("#cia-captured-at")
+    };
+  }
+
   async function copyText(text) {
     await navigator.clipboard.writeText(text);
   }
@@ -959,7 +988,9 @@
 
     await revealContactInfo();
 
-    const info = extractCreatorInfo();
+    const extracted = extractCreatorInfo();
+    const formValues = readFormInfo();
+    const info = { ...extracted, ...formValues };
     const payload = {
       ...info,
       sheetRow: createSheetRow(info)
