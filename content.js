@@ -311,6 +311,20 @@
     return parts.join("；");
   }
 
+  function findFanProfileField(text, labelName) {
+    const lines = getTextLines(text);
+    const start = lines.findIndex((line) => line.includes("粉丝特征"));
+    if (start < 0) return "";
+
+    const index = lines.findIndex((line, lineIndex) => lineIndex > start && line === labelName);
+    if (index < 0) return "";
+
+    const value = lines[index + 1] || "";
+    const percent = lines[index + 2] && /^(?:占\s*)?[\d.]+%$/.test(lines[index + 2]) ? lines[index + 2] : "";
+
+    return value ? `${value}${percent ? ` ${percent}` : ""}` : "";
+  }
+
   function isPercentText(value) {
     return /^(?:占\s*)?[\d.]+%$/.test(value);
   }
@@ -416,6 +430,12 @@
       averageOrderValue: findMetricByLabels(text, labels.averageOrderValue),
       fansCount: findMetricByLabels(text, labels.fansCount),
       cooperationMethod,
+      fanProfileGender: findFanProfileField(text, "性别"),
+      fanProfileAge: findFanProfileField(text, "年龄"),
+      fanProfileRegion: findFanProfileField(text, "地域"),
+      fanProfileDemographic: findFanProfileField(text, "人群类别"),
+      fanProfileShopping: findFanProfileField(text, "购物偏好"),
+      fanProfilePurchasing: findFanProfileField(text, "购买力区间"),
       fanProfile: findFanProfile(text) || findTextByLabels(text, labels.fanProfile),
       totalSales: findMetricByLabels(text, labels.totalSales),
       buyerCount: findMetricByLabels(text, labels.buyerCount),
@@ -546,6 +566,12 @@
       "客单价": form.querySelector("#cia-average-order-value").value.trim(),
       "粉丝数": form.querySelector("#cia-fans-count").value.trim(),
       "合作方式": form.querySelector("#cia-cooperation-method").value.trim(),
+      "粉丝特征-性别": form.querySelector("#cia-fan-profile-gender").value.trim(),
+      "粉丝特征-年龄": form.querySelector("#cia-fan-profile-age").value.trim(),
+      "粉丝特征-地域": form.querySelector("#cia-fan-profile-region").value.trim(),
+      "粉丝特征-人群": form.querySelector("#cia-fan-profile-demographic").value.trim(),
+      "粉丝特征-购物偏好": form.querySelector("#cia-fan-profile-shopping").value.trim(),
+      "粉丝特征-购买力": form.querySelector("#cia-fan-profile-purchasing").value.trim(),
       "粉丝特征": form.querySelector("#cia-fan-profile").value.trim(),
       "总销量": form.querySelector("#cia-total-sales").value.trim(),
       "跟买人数": form.querySelector("#cia-buyer-count").value.trim(),
@@ -576,6 +602,12 @@
       info.averageOrderValue,
       info.fansCount,
       info.cooperationMethod,
+      info.fanProfileGender,
+      info.fanProfileAge,
+      info.fanProfileRegion,
+      info.fanProfileDemographic,
+      info.fanProfileShopping,
+      info.fanProfilePurchasing,
       info.fanProfile,
       info.totalSales,
       info.buyerCount,
@@ -1054,6 +1086,12 @@
       form.querySelector("#cia-average-order-value").value = info.averageOrderValue;
       form.querySelector("#cia-fans-count").value = info.fansCount;
       form.querySelector("#cia-cooperation-method").value = info.cooperationMethod;
+      form.querySelector("#cia-fan-profile-gender").value = info.fanProfileGender;
+      form.querySelector("#cia-fan-profile-age").value = info.fanProfileAge;
+      form.querySelector("#cia-fan-profile-region").value = info.fanProfileRegion;
+      form.querySelector("#cia-fan-profile-demographic").value = info.fanProfileDemographic;
+      form.querySelector("#cia-fan-profile-shopping").value = info.fanProfileShopping;
+      form.querySelector("#cia-fan-profile-purchasing").value = info.fanProfilePurchasing;
       form.querySelector("#cia-fan-profile").value = info.fanProfile;
       form.querySelector("#cia-total-sales").value = info.totalSales;
       form.querySelector("#cia-buyer-count").value = info.buyerCount;
@@ -1102,7 +1140,13 @@
       createField("cia-average-order-value", "客单价", "", "例如：89元"),
       createField("cia-fans-count", "粉丝数", "", "例如：12.8万"),
       createField("cia-cooperation-method", "合作方式", "", "例如：直播、短视频"),
-      createField("cia-fan-profile", "粉丝特征", "", "例如：女性 25-34岁"),
+      createField("cia-fan-profile-gender", "粉丝特征-性别", "", "例如：女 94.1%"),
+      createField("cia-fan-profile-age", "粉丝特征-年龄", "", "例如：40岁-49岁 39.7%"),
+      createField("cia-fan-profile-region", "粉丝特征-地域", "", "例如：三线城市 22.4%"),
+      createField("cia-fan-profile-demographic", "粉丝特征-人群", "", "例如：小镇女 39%"),
+      createField("cia-fan-profile-shopping", "粉丝特征-购物偏好", "", "例如：教育培训 90%"),
+      createField("cia-fan-profile-purchasing", "粉丝特征-购买力", "", "例如：￥50以下 95.3%"),
+      createField("cia-fan-profile", "粉丝特征(汇总)", "", "例如：女性 25-34岁"),
       createField("cia-total-sales", "总销量", "", "例如：2.1万件"),
       createField("cia-buyer-count", "跟买人数", "", "例如：836人"),
       createField("cia-repeat-customers", "回头客", "", "例如：18%"),
