@@ -405,6 +405,7 @@
       findNearbyNickname(text) ||
       document.title.replace(/[-_|].*$/, "").trim();
     const categoryShares = findCategoryShares(text);
+    const cooperationMethod = findCooperationMethods();
 
     return {
       nickname,
@@ -414,6 +415,7 @@
       salesAmount: findMetricByLabels(text, labels.salesAmount),
       averageOrderValue: findMetricByLabels(text, labels.averageOrderValue),
       fansCount: findMetricByLabels(text, labels.fansCount),
+      cooperationMethod,
       fanProfile: findFanProfile(text) || findTextByLabels(text, labels.fanProfile),
       totalSales: findMetricByLabels(text, labels.totalSales),
       buyerCount: findMetricByLabels(text, labels.buyerCount),
@@ -498,6 +500,16 @@
     return lines[lines.length - 1] || "";
   }
 
+  function findCooperationMethods() {
+    const nodes = querySelectorAllDeep('[class*="whitespace-nowrap"][class*="text-[14px]"]');
+    const methods = nodes
+      .filter((node) => isVisible(node) && !node.closest(`#${ROOT_ID}`))
+      .map((node) => cleanValue(node.textContent || ""))
+      .filter((text) => text && text.length <= 10 && /^[\u4e00-\u9fa5]+$/.test(text));
+    const unique = [...new Set(methods)];
+    return unique.join("、");
+  }
+
   function createField(id, label, value, placeholder) {
     const field = document.createElement("label");
     field.className = "cia-field";
@@ -533,6 +545,7 @@
       "带货销售额": form.querySelector("#cia-sales-amount").value.trim(),
       "客单价": form.querySelector("#cia-average-order-value").value.trim(),
       "粉丝数": form.querySelector("#cia-fans-count").value.trim(),
+      "合作方式": form.querySelector("#cia-cooperation-method").value.trim(),
       "粉丝特征": form.querySelector("#cia-fan-profile").value.trim(),
       "总销量": form.querySelector("#cia-total-sales").value.trim(),
       "跟买人数": form.querySelector("#cia-buyer-count").value.trim(),
@@ -562,6 +575,7 @@
       info.salesAmount,
       info.averageOrderValue,
       info.fansCount,
+      info.cooperationMethod,
       info.fanProfile,
       info.totalSales,
       info.buyerCount,
@@ -1011,6 +1025,7 @@
       form.querySelector("#cia-sales-amount").value = info.salesAmount;
       form.querySelector("#cia-average-order-value").value = info.averageOrderValue;
       form.querySelector("#cia-fans-count").value = info.fansCount;
+      form.querySelector("#cia-cooperation-method").value = info.cooperationMethod;
       form.querySelector("#cia-fan-profile").value = info.fanProfile;
       form.querySelector("#cia-total-sales").value = info.totalSales;
       form.querySelector("#cia-buyer-count").value = info.buyerCount;
@@ -1058,6 +1073,7 @@
       createField("cia-sales-amount", "带货销售额", "", "例如：23.5万"),
       createField("cia-average-order-value", "客单价", "", "例如：89元"),
       createField("cia-fans-count", "粉丝数", "", "例如：12.8万"),
+      createField("cia-cooperation-method", "合作方式", "", "例如：直播、短视频"),
       createField("cia-fan-profile", "粉丝特征", "", "例如：女性 25-34岁"),
       createField("cia-total-sales", "总销量", "", "例如：2.1万件"),
       createField("cia-buyer-count", "跟买人数", "", "例如：836人"),
