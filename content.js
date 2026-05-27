@@ -589,34 +589,39 @@
   }
 
   function createSheetRow(info) {
-    const contact = [info.wechat, info.phone].filter(Boolean).join(" / ");
+    // 列顺序对齐达人跟进表（2026-06-03，含系统列共27列）
+    // 达人昵称, 跟进状态, 登记人, 创建人(系统), 创建时间(系统),
+    // 微信号, 手机号, 达人评分, 带货销售额, 客单价, 粉丝数, 合作方式,
+    // 粉丝特征-性别/年龄/地域/人群/购物偏好/购买力, 粉丝特征(汇总),
+    // 总销量, 跟买人数, 回头客, 品类占比1-3, 来源页面, 达人等级
     const values = [
-      info.nickname,
-      "",
-      "",
-      contact,
-      info.wechat,
-      info.phone,
-      info.score,
-      info.salesAmount,
-      info.averageOrderValue,
-      info.fansCount,
-      info.cooperationMethod,
-      info.fanProfileGender,
-      info.fanProfileAge,
-      info.fanProfileRegion,
-      info.fanProfileDemographic,
-      info.fanProfileShopping,
-      info.fanProfilePurchasing,
-      info.fanProfile,
-      info.totalSales,
-      info.buyerCount,
-      info.repeatCustomers,
-      info.categoryShare1,
-      info.categoryShare2,
-      info.categoryShare3,
-      info.sourceUrl,
-      info.capturedAt
+      info.nickname,                  //  0: 达人昵称
+      "",                             //  1: 跟进状态（销售手填）
+      "",                             //  2: 登记人（系统自动）
+      "",                             //  3: 创建人（系统列）
+      "",                             //  4: 创建时间（系统列）
+      info.wechat,                    //  5: 微信号
+      info.phone,                     //  6: 手机号
+      info.score,                     //  7: 达人评分
+      info.salesAmount,               //  8: 带货销售额
+      info.averageOrderValue,         //  9: 客单价
+      info.fansCount,                 // 10: 粉丝数
+      info.cooperationMethod,         // 11: 合作方式
+      info.fanProfileGender,          // 12: 粉丝特征-性别
+      info.fanProfileAge,             // 13: 粉丝特征-年龄
+      info.fanProfileRegion,          // 14: 粉丝特征-地域
+      info.fanProfileDemographic,     // 15: 粉丝特征-人群
+      info.fanProfileShopping,        // 16: 粉丝特征-购物偏好
+      info.fanProfilePurchasing,      // 17: 粉丝特征-购买力
+      info.fanProfile,                // 18: 粉丝特征(汇总)
+      info.totalSales,                // 19: 总销量
+      info.buyerCount,                // 20: 跟买人数
+      info.repeatCustomers,           // 21: 回头客
+      info.categoryShare1,            // 22: 品类占比1
+      info.categoryShare2,            // 23: 品类占比2
+      info.categoryShare3,            // 24: 品类占比3
+      info.sourceUrl,                 // 25: 来源页面
+      ""                              // 26: 达人等级（系统自动）
     ];
 
     return values.map((value) => String(value || "").replace(/\t/g, " ").replace(/\n/g, " ")).join("\t");
@@ -998,7 +1003,7 @@
 
     await storageSet(storageKey, payload);
     await storageSet(storageKey + "_autoFill", true);
-    await copyText(payload.sheetRow).catch(() => {});
+    await copyText(payload.sheetRow).catch(() => { });
 
     const sheetWindow = window.open(followSheetUrl, "_blank");
 
