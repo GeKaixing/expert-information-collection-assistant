@@ -63,8 +63,9 @@
   }
 
   function isTalentSquarePage() {
+    const path = location.pathname;
     return location.hostname === "store.weixin.qq.com" &&
-      location.pathname.includes("/shop/findersquare/find");
+      (path === "/shop/findersquare/find" || path === "/shop/findersquare/find/");
   }
 
   async function mountTalentSquareDuplicateCheck() {
