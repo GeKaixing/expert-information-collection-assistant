@@ -1,5 +1,8 @@
 #creator-info-assistant-root {
   all: initial;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   position: fixed;
