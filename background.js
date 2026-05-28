@@ -7,7 +7,7 @@
  * - 其他同事：把下面改成你的电脑局域网 IP（如 192.168.1.28）
  */
 
-const BRIDGE_HOSTS = ["127.0.0.1:8899", "DESKTOP-Q9BFRBI:8899"];
+const BRIDGE_HOSTS = ["DESKTOP-Q9BFRBI:8899", "192.168.1.28:8899", "127.0.0.1:8899"];
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.type === "fetchBridge") {
