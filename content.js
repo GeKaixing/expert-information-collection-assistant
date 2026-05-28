@@ -37,6 +37,69 @@
     return location.hostname === "doc.weixin.qq.com";
   }
 
+  function isTalentSquarePage() {
+    return location.hostname === "store.weixin.qq.com" &&
+      location.pathname.includes("/shop/findersquare/find");
+  }
+
+  async function mountTalentSquareDuplicateCheck() {
+    debugLog("SQ duplicate check: 启动");
+    // 从桥接服务加载所有达人名称列表
+    let cacheNames = [];
+    try {
+      const resp = await fetch(BRIDGE_BASE + "/dump", { signal: AbortSignal.timeout(5000) });
+      const data = await resp.json();
+      cacheNames = (data.names || []).map((n) => n.trim().toLowerCase());
+      debugLog("SQ duplicate check: 加载" + cacheNames.length + "个名称");
+    } catch (e) {
+      debugLog("SQ duplicate check: 桥接服务不可用", e.message);
+      return;
+    }
+
+    const BADGE_CLASS = "cia-sq-dup";
+    const SKIP_TEXTS = ["评分", "粉丝数", "带货销售额", "直播销售额", "短视频销售额", "公众号销售额", "操作", "详情"];
+
+    function applyBadges() {
+      const divs = querySelectorAllDeep("div");
+      for (const div of divs) {
+        const cls = String(div.className || "");
+        if (!cls.includes("flex-row") || !cls.includes("items-center")) continue;
+        if (div.closest("#" + ROOT_ID)) continue;
+
+        const text = (div.textContent || "").trim();
+        if (!text || text.length > 40 || SKIP_TEXTS.includes(text)) continue;
+        if (div.querySelector("." + BADGE_CLASS)) continue;
+
+        const normalized = text.toLowerCase();
+        if (cacheNames.includes(normalized)) {
+          const badge = document.createElement("span");
+          badge.className = BADGE_CLASS;
+          badge.textContent = "已重复";
+          badge.style.cssText = "display:inline-block;background:#ff4444;color:#fff;font-size:10px;padding:1px 4px;border-radius:2px;margin-left:4px;font-weight:600;line-height:14px;vertical-align:middle;";
+          div.appendChild(badge);
+        }
+      }
+    }
+
+    // 等待页面渲染后标记，最多等10秒
+    for (let i = 0; i < 10; i++) {
+      applyBadges();
+      const hasRows = querySelectorAllDeep("div.flex.flex-row.items-center").some(
+        (d) => !d.closest("#" + ROOT_ID) && (d.textContent || "").trim().length <= 40
+      );
+      if (hasRows) break;
+      await sleep(1000);
+    }
+
+    // 监听DOM变化（翻页、筛选等），自动重标记
+    const observer = new MutationObserver(() => {
+      clearTimeout(window._ciaBadgeTimer);
+      window._ciaBadgeTimer = setTimeout(applyBadges, 600);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    debugLog("SQ duplicate check: 完成初始化");
+  }
+
   function storageGet(key) {
     return new Promise((resolve) => {
       if (typeof chrome === "undefined" || !chrome.storage || !chrome.storage.local) {
@@ -1321,6 +1384,11 @@
   function mount() {
     if (isWeixinSheetPage()) {
       mountSheetAssistant();
+      return;
+    }
+
+    if (isTalentSquarePage()) {
+      mountTalentSquareDuplicateCheck();
       return;
     }
 
