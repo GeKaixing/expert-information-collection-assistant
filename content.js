@@ -33,6 +33,31 @@
   const BRIDGE_ENDPOINT = BRIDGE_BASE + "/check";
   let fillSheetInProgress = false;
 
+  /** 通过 background 代理安全请求桥接服务（规避混合内容限制） */
+  function bridgeFetch(path) {
+    return new Promise((resolve) => {
+      try {
+        if (chrome.runtime && chrome.runtime.sendMessage) {
+          chrome.runtime.sendMessage({ type: "fetchBridge", path }, (resp) => {
+            if (chrome.runtime.lastError || !resp) {
+              resolve(null);
+              return;
+            }
+            resolve(resp.ok ? resp.data : null);
+          });
+        } else {
+          // 降级：直接 fetch（仅对 127.0.0.1 有效）
+          fetch(BRIDGE_BASE + path, { signal: AbortSignal.timeout(5000) })
+            .then((r) => r.ok ? r.json() : null)
+            .then(resolve)
+            .catch(() => resolve(null));
+        }
+      } catch (e) {
+        resolve(null);
+      }
+    });
+  }
+
   function isWeixinSheetPage() {
     return location.hostname === "doc.weixin.qq.com";
   }
@@ -47,9 +72,8 @@
     // 从桥接服务加载所有达人名称列表
     let cacheNames = [];
     try {
-      const resp = await fetch(BRIDGE_BASE + "/dump", { signal: AbortSignal.timeout(5000) });
-      const data = await resp.json();
-      cacheNames = (data.names || []).map((n) => n.trim().toLowerCase());
+      const data = await bridgeFetch("/dump");
+      cacheNames = (data && data.names || []).map((n) => n.trim().toLowerCase());
       debugLog("SQ duplicate check: 加载" + cacheNames.length + "个名称");
     } catch (e) {
       debugLog("SQ duplicate check: 桥接服务不可用", e.message);
@@ -716,13 +740,9 @@
     // 从来源页面URL提取talentAppid
     if (!name && !talentId) return null;
     try {
-      const url = BRIDGE_ENDPOINT + "?" + new URLSearchParams({
-        name: name || "",
-        id: talentId || ""
-      });
-      const resp = await fetch(url, { signal: AbortSignal.timeout(3000) });
-      if (!resp.ok) return null;
-      return await resp.json();
+      const qs = new URLSearchParams({ name: name || "", id: talentId || "" }).toString();
+      const data = await bridgeFetch("/check?" + qs);
+      return data;
     } catch (e) {
       debugLog("checkDuplicate error", e.message);
       return null;  // 桥接服务不可用时静默失败
