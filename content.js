@@ -1583,18 +1583,21 @@
     (async () => {
       // 等页面渲染
       await sleep(1200);
-      // 轮询直到评分元素出现（页面数据加载完成）
-      let score = "";
+      // 轮询直到评分和场均成交额出现（页面数据加载完成）
+      let score = "", avgOrder = "";
       for (let attempt = 0; attempt < 5; attempt++) {
         score = findScoreInDom();
-        if (score) break;
+        if (!avgOrder) {
+          const text = getPageText();
+          avgOrder = findMetricByLabels(text, ["场均成交额"]) || "";
+        }
+        if (score && avgOrder) break;
         await sleep(500);
       }
       if (!score) return; // 页面无达人数据
       const text = getPageText();
       const salesAmount = findMetricByLabels(text, labels.salesAmount);
-      const liveMetrics = extractLiveVideoMetrics();
-      const avgOrder = liveMetrics.liveAvgAmount || "";
+      if (!avgOrder) avgOrder = findMetricByLabels(text, ["场均成交额"]) || "";
       const scoreInput = document.querySelector("#cia-score");
       const salesInput = document.querySelector("#cia-sales-amount");
       const avgInput = document.querySelector("#cia-live-avg-amount");
