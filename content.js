@@ -1578,6 +1578,31 @@
       }
     });
     addToSheetButton.addEventListener("click", () => addCurrentCreatorToSheet(status));
+
+    // 自动初始化等级圆环（无需点击采集）
+    (async () => {
+      // 等页面渲染
+      await sleep(1200);
+      // 轮询直到评分元素出现（页面数据加载完成）
+      let score = "";
+      for (let attempt = 0; attempt < 5; attempt++) {
+        score = findScoreInDom();
+        if (score) break;
+        await sleep(500);
+      }
+      if (!score) return; // 页面无达人数据
+      const text = getPageText();
+      const salesAmount = findMetricByLabels(text, labels.salesAmount);
+      const liveMetrics = extractLiveVideoMetrics();
+      const avgOrder = liveMetrics.liveAvgAmount || "";
+      const scoreInput = document.querySelector("#cia-score");
+      const salesInput = document.querySelector("#cia-sales-amount");
+      const avgInput = document.querySelector("#cia-live-avg-amount");
+      if (scoreInput) scoreInput.value = score;
+      if (salesInput) salesInput.value = salesAmount;
+      if (avgInput) avgInput.value = avgOrder;
+      updateGradeCircles();
+    })();
   }
 
   mount();
