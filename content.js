@@ -762,7 +762,7 @@
     const msg = document.querySelector("#cia-duplicate-msg");
     if (!banner || !msg) return;
     if (!info || !info.duplicate) { banner.style.display = "none"; return; }
-    msg.innerHTML = '该达人已在跟进表中，请确认是否真的需要重复录入！';
+    msg.innerHTML = '该达人已在跟进表中不再自动获取联系方式，请确认是否真的需要重复录入！';
     banner.style.display = "block";
   }
 
