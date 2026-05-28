@@ -1298,7 +1298,15 @@
       status.textContent = "正在采集并打开达人跟进表...";
     }
 
-    await revealContactInfo();
+    // 先查重，已存在的跳过获取联系方式
+    const quickName = findNicknameInDom() ||
+      findByLabels(getPageText(), labels.nickname, "[^\\n，,。；;：:]{2,30}") || "";
+    const dupInfo = quickName ? await checkDuplicate(quickName) : null;
+    const isDuplicate = dupInfo?.duplicate === true;
+
+    if (!isDuplicate) {
+      await revealContactInfo();
+    }
 
     const extracted = await extractCreatorInfo();
     const formValues = readFormInfo();
@@ -1413,19 +1421,28 @@
     const isOpen = panel.classList.toggle("cia-panel-open");
 
     if (isOpen) {
+      // 先提取昵称做查重，再决定是否获取联系方式
+      const quickName = findNicknameInDom() ||
+        findByLabels(getPageText(), labels.nickname, "[^\\n，,。；;：:]{2,30}") || "";
+      const dupInfo = quickName ? await checkDuplicate(quickName) : null;
+      const isDuplicate = dupInfo?.duplicate === true;
+
       if (status) {
-        status.textContent = "正在获取联系方式...";
+        status.textContent = isDuplicate ? "该达人已存在，跳过获取联系方式..." : "正在获取联系方式...";
       }
 
-      await revealContactInfo();
+      if (!isDuplicate) {
+        await revealContactInfo();
+      }
 
       const info = await extractCreatorInfo();
+      if (isDuplicate) {
+        info.wechat = "";
+        info.phone = "";
+      }
       await saveLatestInfo(info);
 
-      // 查重检测
-      checkDuplicate(info.nickname).then((dupInfo) => {
-        showDuplicateWarning(dupInfo);
-      });
+      showDuplicateWarning(dupInfo);
 
       form.querySelector("#cia-nickname").value = info.nickname;
       form.querySelector("#cia-wechat").value = info.wechat;
