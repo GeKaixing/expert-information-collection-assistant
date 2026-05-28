@@ -125,6 +125,27 @@
   line-height: 1.5;
 }
 
+.cia-button-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.cia-grade-circle {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
 @media (max-width: 480px) {
   #creator-info-assistant-root {
     right: 16px;

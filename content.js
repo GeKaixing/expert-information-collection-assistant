@@ -766,6 +766,75 @@
     banner.style.display = "block";
   }
 
+  // ─── 等级计算 ───────────────────────────────────
+  function parseValueWan(text) {
+    if (!text) return 0;
+    let s = String(text).replace(/[¥￥,]/g, "").trim();
+    const hasWan = s.includes("万");
+    const m = s.match(/(\d+(?:\.\d+)?)/);
+    if (!m) return 0;
+    const num = parseFloat(m[1]);
+    return hasWan ? num : num / 10000;
+  }
+
+  function getSalesGrade(text) {
+    const v = parseValueWan(text);
+    if (v >= 20) return "S+";
+    if (v >= 10) return "S";
+    if (v >= 5) return "A";
+    return "B";
+  }
+
+  function getAvgOrderGrade(text) {
+    const v = parseValueWan(text);
+    if (v >= 1) return "S+";
+    if (v >= 0.5) return "S";
+    if (v >= 0.1) return "A";
+    return "B";
+  }
+
+  function getScoreGrade(text) {
+    const v = parseFloat(String(text || "").replace(/[^0-9.]/g, "")) || 0;
+    if (v >= 4.8) return "S+";
+    if (v >= 4.7) return "S";
+    if (v >= 4.6) return "A";
+    return "B";
+  }
+
+  function getGradeColor(grade) {
+    switch (grade) {
+      case "S+": return "#f97316";  // 橙
+      case "S":  return "#22c55e";  // 绿
+      case "A":  return "#3b82f6";  // 蓝
+      case "B":  return "#9ca3af";  // 灰
+      default:   return "#e5e7eb";
+    }
+  }
+
+  function updateGradeCircles() {
+    const sales = (document.querySelector("#cia-sales-amount")?.value || "").trim();
+    const avgOrder = (document.querySelector("#cia-live-avg-amount")?.value || "").trim();
+    const score = (document.querySelector("#cia-score")?.value || "").trim();
+    const c1 = document.querySelector("#cia-grade-sales");
+    const c2 = document.querySelector("#cia-grade-avg-order");
+    const c3 = document.querySelector("#cia-grade-score");
+    if (!c1 || !c2 || !c3) return;
+    const set = (el, grade) => { el.textContent = grade; el.style.background = getGradeColor(grade); };
+    set(c1, sales ? getSalesGrade(sales) : "--");
+    set(c2, avgOrder ? getAvgOrderGrade(avgOrder) : "--");
+    set(c3, score ? getScoreGrade(score) : "--");
+  }
+
+  function createGradeCircle(id, title) {
+    const el = document.createElement("div");
+    el.id = id;
+    el.className = "cia-grade-circle";
+    el.textContent = "--";
+    el.title = title;
+    el.style.background = "#e5e7eb";
+    return el;
+  }
+
   function copyFormData(form) {
     const data = {
       "达人昵称": form.querySelector("#cia-nickname").value.trim(),
@@ -1390,6 +1459,9 @@
       form.querySelector("#cia-video-avg-likes").value = info.videoAvgLikes;
       form.querySelector("#cia-video-total-videos").value = info.videoTotalVideos;
 
+      // 更新等级圆环
+      updateGradeCircles();
+
       if (status) {
         status.textContent = info.wechat || info.phone ? "已获取当前页面信息" : "未找到联系方式，请确认已点击联系";
       }
@@ -1479,7 +1551,15 @@
 
     actions.append(refreshButton, copyButton, addToSheetButton);
     panel.append(title, createWarningBanner(), form, actions, status);
-    root.append(panel, button);
+    const buttonRow = document.createElement("div");
+    buttonRow.className = "cia-button-row";
+    buttonRow.append(
+      createGradeCircle("cia-grade-sales", "带货销售额等级"),
+      createGradeCircle("cia-grade-avg-order", "场均成交额等级"),
+      createGradeCircle("cia-grade-score", "达人评分等级"),
+      button
+    );
+    root.append(panel, buttonRow);
     document.documentElement.append(root);
 
     button.addEventListener("click", () => togglePanel(panel, form, status));
