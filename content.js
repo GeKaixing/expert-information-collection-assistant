@@ -25,6 +25,12 @@
   const storageKey = "creatorInfoAssistantLatest";
   const followSheetUrl = "https://doc.weixin.qq.com/smartsheet/s3_Aa4ARwapACICNCRqsJ0K1RDCvkCii?scode=AOcASgcZAGE5q5pkbYAa4ARwapACI&tab=q979lj&viewId=vukaF8";
   const debugEnabled = true;
+
+  // 查重桥接服务 - 配置主机的局域网地址
+  // 你自己的浏览器用 http://127.0.0.1:8899
+  // 同事的浏览器改成你的电脑主机名或静态IP
+  const BRIDGE_BASE = "http://DESKTOP-Q9BFRBI:8899";
+  const BRIDGE_ENDPOINT = BRIDGE_BASE + "/check";
   let fillSheetInProgress = false;
 
   function isWeixinSheetPage() {
@@ -643,6 +649,44 @@
     return button;
   }
 
+  async function checkDuplicate(name, talentId) {
+    // 从来源页面URL提取talentAppid
+    if (!name && !talentId) return null;
+    try {
+      const url = BRIDGE_ENDPOINT + "?" + new URLSearchParams({
+        name: name || "",
+        id: talentId || ""
+      });
+      const resp = await fetch(url, { signal: AbortSignal.timeout(3000) });
+      if (!resp.ok) return null;
+      return await resp.json();
+    } catch (e) {
+      debugLog("checkDuplicate error", e.message);
+      return null;  // 桥接服务不可用时静默失败
+    }
+  }
+
+  function createWarningBanner() {
+    const banner = document.createElement("div");
+    banner.id = "cia-duplicate-warning";
+    banner.style.cssText = "display:none;background:#fff0f0;border:2px solid #ff4444;border-radius:8px;padding:10px;margin-bottom:10px;font-size:13px;color:#cc0000;";
+    banner.innerHTML = '<strong>⚠️ 重复检测：</strong><span id="cia-duplicate-msg">该达人可能已在跟进表中</span>';
+    return banner;
+  }
+
+  function showDuplicateWarning(info) {
+    const banner = document.querySelector("#cia-duplicate-warning");
+    const msg = document.querySelector("#cia-duplicate-msg");
+    if (!banner || !msg) return;
+    if (!info) { banner.style.display = "none"; return; }
+    const matchType = info.matches?.[0]?.match_type === "talent_id" ? "达人ID精确匹配" :
+                      info.matches?.[0]?.match_type === "name" ? "达人名称完全匹配" : "名称部分匹配";
+    const matchName = info.matches?.[0]?.name || "";
+    const matchRegistrar = info.matches?.[0]?.registrar || "未知";
+    msg.innerHTML = `该达人已在跟进表中（${matchType}）<br>已有记录：<strong>${matchName}</strong>（登记人：${matchRegistrar}）<br>请确认是否真的需要重复录入！`;
+    banner.style.display = "block";
+  }
+
   function copyFormData(form) {
     const data = {
       "达人昵称": form.querySelector("#cia-nickname").value.trim(),
@@ -1229,6 +1273,13 @@
 
       const info = await extractCreatorInfo();
       await saveLatestInfo(info);
+
+      // 查重检测
+      const talentId = (info.sourceUrl || "").match(/talentAppid=([a-zA-Z0-9_]+)/)?.[1] || "";
+      checkDuplicate(info.nickname, talentId).then((dupInfo) => {
+        showDuplicateWarning(dupInfo);
+      });
+
       form.querySelector("#cia-nickname").value = info.nickname;
       form.querySelector("#cia-wechat").value = info.wechat;
       form.querySelector("#cia-phone").value = info.phone;
@@ -1344,7 +1395,7 @@
     status.setAttribute("role", "status");
 
     actions.append(refreshButton, copyButton, addToSheetButton);
-    panel.append(title, form, actions, status);
+    panel.append(title, createWarningBanner(), form, actions, status);
     root.append(panel, button);
     document.documentElement.append(root);
 
