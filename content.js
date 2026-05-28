@@ -737,16 +737,15 @@
     return button;
   }
 
-  async function checkDuplicate(name, talentId) {
-    // 从来源页面URL提取talentAppid
-    if (!name && !talentId) return null;
+  async function checkDuplicate(name) {
+    if (!name) return null;
     try {
-      const qs = new URLSearchParams({ name: name || "", id: talentId || "" }).toString();
+      const qs = new URLSearchParams({ name }).toString();
       const data = await bridgeFetch("/check?" + qs);
       return data;
     } catch (e) {
       debugLog("checkDuplicate error", e.message);
-      return null;  // 桥接服务不可用时静默失败
+      return null;
     }
   }
 
@@ -762,12 +761,8 @@
     const banner = document.querySelector("#cia-duplicate-warning");
     const msg = document.querySelector("#cia-duplicate-msg");
     if (!banner || !msg) return;
-    if (!info) { banner.style.display = "none"; return; }
-    const matchType = info.matches?.[0]?.match_type === "talent_id" ? "达人ID精确匹配" :
-                      info.matches?.[0]?.match_type === "name" ? "达人名称完全匹配" : "名称部分匹配";
-    const matchName = info.matches?.[0]?.name || "";
-    const matchRegistrar = info.matches?.[0]?.registrar || "未知";
-    msg.innerHTML = `该达人已在跟进表中（${matchType}）<br>已有记录：<strong>${matchName}</strong>（登记人：${matchRegistrar}）<br>请确认是否真的需要重复录入！`;
+    if (!info || !info.duplicate) { banner.style.display = "none"; return; }
+    msg.innerHTML = '该达人已在跟进表中，请确认是否真的需要重复录入！';
     banner.style.display = "block";
   }
 
@@ -1359,8 +1354,7 @@
       await saveLatestInfo(info);
 
       // 查重检测
-      const talentId = (info.sourceUrl || "").match(/talentAppid=([a-zA-Z0-9_]+)/)?.[1] || "";
-      checkDuplicate(info.nickname, talentId).then((dupInfo) => {
+      checkDuplicate(info.nickname).then((dupInfo) => {
         showDuplicateWarning(dupInfo);
       });
 
