@@ -58,6 +58,29 @@
     });
   }
 
+  // ─── 本地缓存查重（替代桥接服务） ────────────────
+  let _cachedNames = null;
+
+  async function loadLocalTalentNames() {
+    if (_cachedNames) return _cachedNames;
+    try {
+      const url = chrome.runtime.getURL('data/talent_cache.json');
+      const resp = await fetch(url, { signal: AbortSignal.timeout(3000) });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      _cachedNames = new Set(
+        (data.records || [])
+          .map(r => (r.name || '').trim().toLowerCase())
+          .filter(Boolean)
+      );
+      debugLog('本地缓存加载: ' + _cachedNames.size + '个达人');
+      return _cachedNames;
+    } catch (e) {
+      debugLog('本地缓存加载失败', e.message);
+      return new Set();
+    }
+  }
+
   function isWeixinSheetPage() {
     return location.hostname === "doc.weixin.qq.com";
   }
@@ -73,11 +96,11 @@
     // 从桥接服务加载所有达人名称列表
     let cacheNames = [];
     try {
-      const data = await bridgeFetch("/dump");
-      cacheNames = (data && data.names || []).map((n) => n.trim().toLowerCase());
-      debugLog("SQ duplicate check: 加载" + cacheNames.length + "个名称");
+      const names = await loadLocalTalentNames();
+      cacheNames = [...names];
+      debugLog("SQ duplicate check: 本地加载" + cacheNames.length + "个名称");
     } catch (e) {
-      debugLog("SQ duplicate check: 桥接服务不可用", e.message);
+      debugLog("SQ duplicate check: 本地缓存不可用", e.message);
       return;
     }
 
@@ -738,14 +761,13 @@
   }
 
   async function checkDuplicate(name) {
-    if (!name) return null;
+    if (!name) return { duplicate: false };
     try {
-      const qs = new URLSearchParams({ name }).toString();
-      const data = await bridgeFetch("/check?" + qs);
-      return data;
+      const names = await loadLocalTalentNames();
+      return { duplicate: names.has(name.trim().toLowerCase()) };
     } catch (e) {
       debugLog("checkDuplicate error", e.message);
-      return null;
+      return { duplicate: false };
     }
   }
 
@@ -811,6 +833,35 @@
     }
   }
 
+  // ─── 综合达人评分计算 ─────────────────
+  // S+→5, S→4, A→3, B→2
+  function gradeToScore(grade) {
+    switch (grade) {
+      case "S+": return 5;
+      case "S":  return 4;
+      case "A":  return 3;
+      case "B":  return 2;
+      default:   return 0;
+    }
+  }
+
+  // 从数值得分转回等级
+  function scoreToGrade(num) {
+    if (num >= 4.5) return "S+";
+    if (num >= 3.5) return "S";
+    if (num >= 2.5) return "A";
+    return "B";
+  }
+
+  // 综合达人评分 = 近30天结算GMV×0.7 + 近30天条均转化×0.2 + 达人评分×0.1
+  function calcComprehensiveGrade(salesGrade, avgOrderGrade, scoreGrade) {
+    const s1 = gradeToScore(salesGrade);
+    const s2 = gradeToScore(avgOrderGrade);
+    const s3 = gradeToScore(scoreGrade);
+    const total = s1 * 0.7 + s2 * 0.2 + s3 * 0.1;
+    return scoreToGrade(total);
+  }
+
   function updateGradeCircles() {
     const sales = (document.querySelector("#cia-sales-amount")?.value || "").trim();
     const avgOrder = (document.querySelector("#cia-live-avg-amount")?.value || "").trim();
@@ -818,11 +869,21 @@
     const c1 = document.querySelector("#cia-grade-sales");
     const c2 = document.querySelector("#cia-grade-avg-order");
     const c3 = document.querySelector("#cia-grade-score");
+    const c4 = document.querySelector("#cia-grade-comprehensive");
     if (!c1 || !c2 || !c3) return;
-    const set = (el, grade) => { el.textContent = grade; el.style.background = getGradeColor(grade); };
-    set(c1, sales ? getSalesGrade(sales) : "--");
-    set(c2, avgOrder ? getAvgOrderGrade(avgOrder) : "--");
-    set(c3, score ? getScoreGrade(score) : "--");
+    const set = (el, grade) => { if (el) { el.textContent = grade; el.style.background = getGradeColor(grade); } };
+    const g1 = sales ? getSalesGrade(sales) : "--";
+    const g2 = avgOrder ? getAvgOrderGrade(avgOrder) : "--";
+    const g3 = score ? getScoreGrade(score) : "--";
+    set(c1, g1);
+    set(c2, g2);
+    set(c3, g3);
+    // 综合评分：三个都有才计算
+    if (c4 && g1 !== "--" && g2 !== "--" && g3 !== "--") {
+      set(c4, calcComprehensiveGrade(g1, g2, g3));
+    } else if (c4) {
+      set(c4, "--");
+    }
   }
 
   function createGradeCircle(id, title) {
@@ -883,7 +944,14 @@
     // 总销量, 跟买人数, 回头客, 品类占比1-3, 来源页面, 采集时间,
     // 直播带货-直播销售额/场均成交额/场均观看人数/总带货场次,
     // 短视频带货-视频销售额/条均成交额/条均点赞数/总带货条数,
-    // 达人等级
+    // 达人等级, 综合达人评分
+    // 计算综合达人评分
+    const salesGrade = info.salesAmount ? getSalesGrade(info.salesAmount) : null;
+    const avgGrade = info.liveAvgAmount ? getAvgOrderGrade(info.liveAvgAmount) : null;
+    const scoreGrade = info.score ? getScoreGrade(info.score) : null;
+    const compGrade = (salesGrade && avgGrade && scoreGrade)
+      ? calcComprehensiveGrade(salesGrade, avgGrade, scoreGrade)
+      : "";
     const values = [
       info.nickname,                  //  0: 达人昵称
       "",                             //  1: 跟进状态（销售手填）
@@ -920,7 +988,13 @@
       info.videoAvgAmount,            // 32: 短视频带货-条均成交额
       info.videoAvgLikes,             // 33: 短视频带货-条均点赞数
       info.videoTotalVideos,          // 34: 短视频带货-总带货条数
-      ""                              // 35: 达人等级（系统自动）
+      "",                             // 35: 登记时间（表格自己填充字段）
+      "",                             // 35: 带货销售额格式化（公式字段）
+      "",                             // 35: 达人场均成交额格式化（公式字段）
+      "",                             // 35: 达人销售额等级（公式字段）
+      "",                             // 35: 达人场均成交额等级（公式字段）
+      "",                             // 35: 达人评分等级（公式字段）
+      compGrade                       // 36: 达人等级
     ];
 
     return values.map((value) => String(value || "").replace(/\t/g, " ").replace(/\n/g, " ")).join("\t");
@@ -1570,10 +1644,17 @@
     panel.append(title, createWarningBanner(), form, actions, status);
     const buttonRow = document.createElement("div");
     buttonRow.className = "cia-button-row";
+    const compCircle = document.createElement("div");
+    compCircle.id = "cia-grade-comprehensive";
+    compCircle.className = "cia-grade-circle-comprehensive";
+    compCircle.textContent = "--";
+    compCircle.title = "综合达人评分";
+    compCircle.style.background = "#e5e7eb";
     buttonRow.append(
       createGradeCircle("cia-grade-sales", "带货销售额等级"),
       createGradeCircle("cia-grade-avg-order", "场均成交额等级"),
       createGradeCircle("cia-grade-score", "达人评分等级"),
+      compCircle,
       button
     );
     root.append(panel, buttonRow);
