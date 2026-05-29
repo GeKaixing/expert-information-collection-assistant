@@ -1434,9 +1434,31 @@
     status.className = "cia-status";
     status.setAttribute("role", "status");
 
+    // ── 添加微信按钮（填表旁边） ──
+    const addWechatBtn = document.createElement("button");
+    addWechatBtn.className = "cia-add-wechat-btn";
+    addWechatBtn.textContent = "微";
+    addWechatBtn.title = "复制微信号并打开微信";
+    addWechatBtn.style.cssText = "width:56px;height:56px;border:0;border-radius:28px;background:#07c160;color:#fff;cursor:pointer;font-size:18px;font-weight:700;box-shadow:0 12px 28px rgba(7,193,96,0.28);margin-left:8px;";
+    addWechatBtn.addEventListener("click", async () => {
+      const info = await storageGet(storageKey);
+      const wechat = info?.wechat || "";
+      if (!wechat) {
+        status.textContent = "⚠ 还没有达人数据或没有微信号";
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(wechat);
+        status.textContent = `已复制微信号: ${wechat}，正在打开微信...`;
+      } catch {
+        status.textContent = `微信号: ${wechat}（请手动复制添加）`;
+      }
+      try { window.open("weixin://", "_blank"); } catch {}
+    });
+
     actions.append(fillButton, copyRowButton);
     panel.append(title, hint, latest, actions, status);
-    root.append(panel, button);
+    root.append(panel, button, addWechatBtn);
     document.documentElement.append(root);
 
     button.addEventListener("click", async () => {
@@ -1650,36 +1672,11 @@
     compCircle.textContent = "--";
     compCircle.title = "综合达人评分";
     compCircle.style.background = "#e5e7eb";
-
-    // ── 添加微信按钮 ──
-    const addWechatBtn = document.createElement("div");
-    addWechatBtn.id = "cia-add-wechat";
-    addWechatBtn.className = "cia-add-wechat-btn";
-    addWechatBtn.textContent = "微";
-    addWechatBtn.title = "复制微信号并打开微信";
-    addWechatBtn.style.background = "#07c160";
-    addWechatBtn.addEventListener("click", async () => {
-      const wechatInput = document.querySelector("#cia-wechat");
-      const wechat = (wechatInput?.value || "").trim();
-      if (!wechat) {
-        status.textContent = "⚠ 没有微信号可添加";
-        return;
-      }
-      try {
-        await navigator.clipboard.writeText(wechat);
-        status.textContent = `已复制微信号: ${wechat}，正在打开微信...`;
-      } catch {
-        status.textContent = `微信号: ${wechat}（请手动复制添加到微信）`;
-      }
-      // 尝试打开微信
-      try { window.open("weixin://", "_blank"); } catch {}
-    });
     buttonRow.append(
       createGradeCircle("cia-grade-sales", "带货销售额等级"),
       createGradeCircle("cia-grade-avg-order", "场均成交额等级"),
       createGradeCircle("cia-grade-score", "达人评分等级"),
       compCircle,
-      addWechatBtn,
       button
     );
     root.append(panel, buttonRow);
