@@ -826,10 +826,10 @@
   function getGradeColor(grade) {
     switch (grade) {
       case "S+": return "#f97316";  // 橙
-      case "S":  return "#22c55e";  // 绿
-      case "A":  return "#3b82f6";  // 蓝
-      case "B":  return "#9ca3af";  // 灰
-      default:   return "#e5e7eb";
+      case "S": return "#22c55e";  // 绿
+      case "A": return "#3b82f6";  // 蓝
+      case "B": return "#9ca3af";  // 灰
+      default: return "#e5e7eb";
     }
   }
 
@@ -838,10 +838,10 @@
   function gradeToScore(grade) {
     switch (grade) {
       case "S+": return 5;
-      case "S":  return 4;
-      case "A":  return 3;
-      case "B":  return 2;
-      default:   return 0;
+      case "S": return 4;
+      case "A": return 3;
+      case "B": return 2;
+      default: return 0;
     }
   }
 
@@ -960,6 +960,14 @@
       "",                             //  4: 创建时间（系统列）
       info.wechat,                    //  5: 微信号
       info.phone,                     //  6: 手机号
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
       info.score,                     //  7: 达人评分
       info.salesAmount,               //  8: 带货销售额
       info.averageOrderValue,         //  9: 客单价
@@ -1453,7 +1461,7 @@
       } catch {
         status.textContent = `微信号: ${wechat}（请手动复制添加）`;
       }
-      try { window.open("weixin://", "_blank"); } catch {}
+      try { window.open("weixin://", "_blank"); } catch { }
     });
 
     // 按钮容器：微 + 填表 横排
