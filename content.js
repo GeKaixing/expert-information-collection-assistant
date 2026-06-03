@@ -266,79 +266,6 @@
     );
   }
 
-  function findContactTrigger() {
-    const selectors = [
-      "button",
-      "a",
-      "[role='button']",
-      ".cursor-pointer",
-      "[class*='cursor-pointer']"
-    ];
-    const candidates = querySelectorAllDeep(selectors.join(",")).filter((node) => {
-      if (!isVisible(node) || node.closest(`#${ROOT_ID}`)) {
-        return false;
-      }
-
-      const text = normalizeText(node.innerText || node.textContent || "");
-      return /^(联系|点击联系|查看联系方式|联系带货者)$/.test(text);
-    });
-
-    return candidates[0] || null;
-  }
-
-  function hasVisibleContactPopover() {
-    return querySelectorAllDeep(".weui-desktop-popover")
-      .filter(isVisible)
-      .some((node) => {
-        const text = normalizeText(node.innerText || node.textContent || "");
-        return text.includes("可通过微信或电话联系") || /1[3-9]\d{9}/.test(text);
-      });
-  }
-
-  async function revealContactInfo() {
-    if (hasVisibleContactPopover()) {
-      return true;
-    }
-
-    const trigger = findContactTrigger();
-    if (!trigger) {
-      return false;
-    }
-
-    trigger.click();
-
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      if (hasVisibleContactPopover()) {
-        return true;
-      }
-
-      await sleep(100);
-    }
-
-    return false;
-  }
-
-  function getPopoverContactInfo() {
-    const visiblePopovers = querySelectorAllDeep(".weui-desktop-popover").filter(isVisible);
-
-    for (const popover of visiblePopovers) {
-      const values = Array.from(popover.querySelectorAll("span"))
-        .map((node) => cleanValue(node.textContent || ""))
-        .filter(Boolean);
-      const wechat = values.find((value) => /^[a-zA-Z][-_a-zA-Z0-9]{5,30}$/.test(value)) || "";
-      const phone = values.find((value) => /^(?:\+?86[-\s]?)?1[3-9]\d[-\s]?\d{4}[-\s]?\d{4}$/.test(value)) || "";
-
-      if (wechat || phone) {
-        return {
-          wechat,
-          phone: phone.replace(/^(?:\+?86[-\s]?)?/, "").replace(/[-\s]/g, "")
-        };
-      }
-    }
-
-    return { wechat: "", phone: "" };
-  }
-
   function findByLabels(text, labelList, valuePattern) {
     for (const label of labelList) {
       const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -589,10 +516,8 @@
 
   async function extractCreatorInfo() {
     const text = getPageText();
-    const popoverInfo = getPopoverContactInfo();
     const phoneMatch = text.match(/(?:^|[^\w])(?:\+?86[-\s]?)?(1[3-9]\d[-\s]?\d{4}[-\s]?\d{4})/);
     const wechat =
-      popoverInfo.wechat ||
       findByLabels(text, labels.wechat, "[a-zA-Z][-_a-zA-Z0-9]{5,30}") ||
       ((text.match(/\b(wxid_[a-zA-Z0-9]{6,32})\b/i) || [])[1] || "");
     const nickname =
@@ -618,7 +543,7 @@
     return {
       nickname,
       wechat,
-      phone: popoverInfo.phone || (phoneMatch ? phoneMatch[1].replace(/[-\s]/g, "") : ""),
+      phone: phoneMatch ? phoneMatch[1].replace(/[-\s]/g, "") : "",
       score: findScoreInDom() || findMetricByLabels(text, labels.score),
       salesAmount: findMetricByLabels(text, labels.salesAmount),
       averageOrderValue: findMetricByLabels(text, labels.averageOrderValue),
@@ -1380,16 +1305,6 @@
       status.textContent = "正在采集并打开达人跟进表...";
     }
 
-    // 先查重，已存在的跳过获取联系方式
-    const quickName = findNicknameInDom() ||
-      findByLabels(getPageText(), labels.nickname, "[^\\n，,。；;：:]{2,30}") || "";
-    const dupInfo = quickName ? await checkDuplicate(quickName) : null;
-    const isDuplicate = dupInfo?.duplicate === true;
-
-    if (!isDuplicate) {
-      await revealContactInfo();
-    }
-
     const extracted = await extractCreatorInfo();
     const formValues = readFormInfo();
     const info = { ...extracted, ...formValues };
@@ -1530,19 +1445,11 @@
     const isOpen = panel.classList.toggle("cia-panel-open");
 
     if (isOpen) {
-      // 先提取昵称做查重，再决定是否获取联系方式
+      // 提取数据（不再自动点击获取联系方式）
       const quickName = findNicknameInDom() ||
         findByLabels(getPageText(), labels.nickname, "[^\\n，,。；;：:]{2,30}") || "";
       const dupInfo = quickName ? await checkDuplicate(quickName) : null;
       const isDuplicate = dupInfo?.duplicate === true;
-
-      if (status) {
-        status.textContent = isDuplicate ? "该达人已存在，跳过获取联系方式..." : "正在获取联系方式...";
-      }
-
-      if (!isDuplicate) {
-        await revealContactInfo();
-      }
 
       const info = await extractCreatorInfo();
       if (isDuplicate) {
@@ -1589,7 +1496,7 @@
       updateGradeCircles();
 
       if (status) {
-        status.textContent = info.wechat || info.phone ? "已获取当前页面信息" : "未找到联系方式，请确认已点击联系";
+        status.textContent = "已获取当前页面信息";
       }
     }
   }
