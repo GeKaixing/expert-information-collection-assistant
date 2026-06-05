@@ -151,15 +151,22 @@
   function storageGet(key) {
     return new Promise((resolve) => {
       if (typeof chrome === "undefined" || !chrome.storage || !chrome.storage.local) {
-        resolve(JSON.parse(localStorage.getItem(key) || "null"));
+        const val = JSON.parse(localStorage.getItem(key) || "null");
+        console.log("[CIA STORAGE] GET", key, val ? {nickname:val.nickname, salesAmount:val.salesAmount, liveAvgAmount:val.liveAvgAmount} : null, new Error().stack?.split('\n').slice(2,4).join(' '));
+        resolve(val);
         return;
       }
 
-      chrome.storage.local.get(key, (result) => resolve(result[key] || null));
+      chrome.storage.local.get(key, (result) => {
+        const val = result[key] || null;
+        console.log("[CIA STORAGE] GET", key, val ? {nickname:val.nickname, salesAmount:val.salesAmount, liveAvgAmount:val.liveAvgAmount} : null, new Error().stack?.split('\n').slice(2,4).join(' '));
+        resolve(val);
+      });
     });
   }
 
   function storageSet(key, value) {
+    console.log("[CIA STORAGE] SET", key, value ? {nickname:value.nickname, salesAmount:value.salesAmount, liveAvgAmount:value.liveAvgAmount, keys:Object.keys(value).slice(0,10)} : null, new Error().stack?.split('\n').slice(2,4).join(' '));
     return new Promise((resolve) => {
       if (typeof chrome === "undefined" || !chrome.storage || !chrome.storage.local) {
         localStorage.setItem(key, JSON.stringify(value));
@@ -858,14 +865,16 @@
       set(c4, calcComprehensiveGrade(g1, g2, g3));
     } else if (c4) {
       set(c4, "--");
-      // ─── Sonner 提示：缺少数据无法计算达人等级 ──
-      const missing = [];
-      if (!sales) missing.push("带货销售额");
-      if (!avgOrder) missing.push("场均成交额");
-      if (!score) missing.push("达人评分");
-      let msg = "❌ 无法自动计算" + /* 达人等级 */ "\n";
-      msg += "缺" + missing.join("、") + "，请手动填写【达人等级】和【综合达人评分】";
-      showSonner(msg, "warning");
+      // IM 页不弹等级计算提示
+      if (!isImPage()) {
+        const missing = [];
+        if (!sales) missing.push("带货销售额");
+        if (!avgOrder) missing.push("场均成交额");
+        if (!score) missing.push("达人评分");
+        let msg = "❌ 无法自动计算\n";
+        msg += "缺" + missing.join("、") + "，请手动填写【达人等级】和【综合达人评分】";
+        showSonner(msg, "warning");
+      }
     }
   }
 
@@ -1518,6 +1527,20 @@
         // Small delay for Vue reactivity
         await sleep(800);
         await fillSheet(status);
+        // 弹出 sonner 提示达人等级未自动生成
+        const filledInfo = await storageGet(storageKey);
+        if (filledInfo) {
+          const salesGrade = filledInfo.salesAmount ? getSalesGrade(filledInfo.salesAmount) : null;
+          const avgGrade = filledInfo.liveAvgAmount ? getAvgOrderGrade(filledInfo.liveAvgAmount) : null;
+          const scoreGrade = filledInfo.score ? getScoreGrade(filledInfo.score) : null;
+          if (!salesGrade || !avgGrade || !scoreGrade) {
+            const missing = [];
+            if (!filledInfo.salesAmount) missing.push("带货销售额");
+            if (!filledInfo.liveAvgAmount) missing.push("场均成交额");
+            if (!filledInfo.score) missing.push("达人评分");
+            showSonner("❌ 缺少" + missing.join("、") + "，请到表格中手动填写【达人等级】", "warning");
+          }
+        }
       }
     })();
 
@@ -1726,14 +1749,6 @@
         break;
       }
       await sleep(500);
-    }
-
-    if (foundContact) {
-      const existing = await storageGet(storageKey) || {};
-      const parts = [];
-      if (existing.wechat) parts.push("微信: " + existing.wechat);
-      if (existing.phone) parts.push("手机: " + existing.phone);
-      showSonner("✅ 已获取联系方式\n" + parts.join("\n"), "info");
     }
   }
 
