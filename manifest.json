@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "达人信息采集助手",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "description": "采集达人信息，并将最新数据填入企业微信智能表格。",
   "permissions": ["storage"],
   "host_permissions": [],
