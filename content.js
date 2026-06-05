@@ -1363,9 +1363,20 @@
       status.textContent = "正在采集并打开达人跟进表...";
     }
 
-    const extracted = await extractCreatorInfo();
-    const formValues = readFormInfo();
-    const info = { ...extracted, ...formValues };
+    let info;
+    if (isImPage()) {
+      // IM 页面：用 storage 已有数据 + 表单当前编辑的值
+      const stored = await storageGet(storageKey) || {};
+      const formValues = readFormInfo();
+      info = { ...stored };
+      for (const key of Object.keys(formValues)) {
+        if (formValues[key]) info[key] = formValues[key];
+      }
+    } else {
+      const extracted = await extractCreatorInfo();
+      const formValues = readFormInfo();
+      info = { ...extracted, ...formValues };
+    }
     const payload = {
       ...info,
       sheetRow: createSheetRow(info)
@@ -1518,16 +1529,65 @@
     if (isOpen) {
       // 提取数据（不再自动点击获取联系方式）
       const quickName = findNicknameInDom() ||
-        findByLabels(getPageText(), labels.nickname, "[^\\n，,。；;：:]{2,30}") || "";
+        findByLabels(getPageText(), labels.nickname, "[^\n，,。；;：:]{2,30}") || "";
       const dupInfo = quickName ? await checkDuplicate(quickName) : null;
       const isDuplicate = dupInfo?.duplicate === true;
 
-      const info = await extractCreatorInfo();
+      let info;
+      if (isImPage()) {
+        // IM 页面：直接用 storage 已有数据，不解析 DOM
+        info = await storageGet(storageKey) || {};
+        console.log("[CIA Debug] IM页 storage加载", JSON.stringify({
+          nickname: info.nickname,
+          salesAmount: info.salesAmount,
+          liveAvgAmount: info.liveAvgAmount,
+          hasWechat: !!info.wechat,
+          hasPhone: !!info.phone,
+          keys: Object.keys(info)
+        }));
+        // 补充联系方式（mountImPage 可能已经合并进来了）
+        const contactInfo = extractContactFromPopover();
+        if (contactInfo.wechat && !info.wechat) info.wechat = contactInfo.wechat;
+        if (contactInfo.phone && !info.phone) info.phone = contactInfo.phone;
+      } else {
+        info = await extractCreatorInfo();
+        console.log("[CIA Debug] 达人页提取", JSON.stringify({
+          nickname: info.nickname,
+          salesAmount: info.salesAmount,
+          liveAvgAmount: info.liveAvgAmount
+        }));
+        // 合并 storage 已有数据：页面提取不到的字段，用之前的数据补上
+        const stored = await storageGet(storageKey) || {};
+        const mergeFields = [
+          'nickname','wechat','phone','score','salesAmount','averageOrderValue',
+          'fansCount','cooperationMethod','fanProfileGender','fanProfileAge',
+          'fanProfileRegion','fanProfileDemographic','fanProfileShopping',
+          'fanProfilePurchasing','fanProfile','totalSales','buyerCount',
+          'repeatCustomers','categoryShare1','categoryShare2','categoryShare3',
+          'sourceUrl','capturedAt','liveSales','liveAvgAmount','liveAvgViewers',
+          'liveTotalShows','videoSales','videoAvgAmount','videoAvgLikes','videoTotalVideos'
+        ];
+        for (const key of mergeFields) {
+          if (!info[key] && stored[key]) {
+            info[key] = stored[key];
+          }
+        }
+      }
+
       if (isDuplicate) {
         info.wechat = "";
         info.phone = "";
       }
-      await saveLatestInfo(info);
+
+      // IM 页面不写回 storage（只读显示，避免污染已有数据）
+      if (!isImPage()) {
+        console.log("[CIA Debug] 保存到storage", JSON.stringify({
+          nickname: info.nickname,
+          salesAmount: info.salesAmount,
+          liveAvgAmount: info.liveAvgAmount
+        }));
+        await saveLatestInfo(info);
+      }
 
       showDuplicateWarning(dupInfo);
 
@@ -1536,6 +1596,12 @@
       form.querySelector("#cia-phone").value = info.phone;
       form.querySelector("#cia-score").value = info.score;
       form.querySelector("#cia-sales-amount").value = info.salesAmount;
+      form.querySelector("#cia-live-avg-amount").value = info.liveAvgAmount;
+
+      console.log("[CIA Debug] 表单填充后读取", JSON.stringify({
+        salesInput: document.querySelector("#cia-sales-amount")?.value,
+        liveAvgInput: document.querySelector("#cia-live-avg-amount")?.value
+      }));
       form.querySelector("#cia-average-order-value").value = info.averageOrderValue;
       form.querySelector("#cia-fans-count").value = info.fansCount;
       form.querySelector("#cia-cooperation-method").value = info.cooperationMethod;
@@ -1572,6 +1638,105 @@
     }
   }
 
+  // ─── IM聊天页：自动获取联系方式 ──────────────────
+  function isImPage() {
+    return location.hostname === "store.weixin.qq.com" &&
+      (location.pathname === "/shop/kf/collab/im" ||
+       location.pathname.startsWith("/shop/kf/collab/im"));
+  }
+
+  function extractContactFromPopover() {
+    // 尝试多种方式从 popover 中提取微信号和手机号
+    const popoverDesc = document.querySelector('.weui-desktop-popover__desc');
+    if (!popoverDesc) return { wechat: "", phone: "" };
+
+    const text = popoverDesc.textContent || "";
+    let wechat = "", phone = "";
+
+    // 方式1: 带标签的微信号 "微信号：xxx"
+    const labelMatch = text.match(/(?:微信号|微信)[：:]\s*(\S+?)(?:\s|$|手机)/);
+    if (labelMatch) wechat = labelMatch[1].replace(/[，,。；;]/g, "").trim();
+
+    // 方式2: 裸 wxid_ 格式
+    if (!wechat) {
+      const wxidMatch = text.match(/\b(wxid_[a-zA-Z0-9]{6,32})\b/);
+      if (wxidMatch) wechat = wxidMatch[1];
+    }
+
+    // 方式3: 裸微信号（字母数字混合，长度6-30，排除纯数字）
+    if (!wechat) {
+      const rawMatch = text.match(/\b([a-zA-Z][a-zA-Z0-9_-]{5,29})\b/);
+      if (rawMatch) wechat = rawMatch[1];
+    }
+
+    // 手机号
+    const phoneMatch = text.match(/(1[3-9]\d{9})/);
+    if (phoneMatch) phone = phoneMatch[1];
+
+    return { wechat, phone };
+  }
+
+  async function mountImPage() {
+    debugLog("IM page: 自动采集联系方式");
+
+    // 先等页面渲染完成
+    await sleep(1500);
+
+    let foundContact = false;
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const contactLink = document.querySelector('a.kf-link.contact-link');
+      if (contactLink && isVisible(contactLink)) {
+        debugLog("IM page: 找到查看联系方式按钮，准备点击");
+
+        // 点击弹出popover
+        try {
+          contactLink.dispatchEvent(new MouseEvent("click", {
+            bubbles: true, cancelable: true, view: window
+          }));
+        } catch (e) {
+          contactLink.click();
+        }
+
+        await sleep(600);
+
+        let contact = null;
+        for (let retry = 0; retry < 8; retry++) {
+          contact = extractContactFromPopover();
+          if (contact && (contact.wechat || contact.phone)) break;
+          await sleep(300);
+        }
+
+        if (!contact) contact = { wechat: "", phone: "" };
+        debugLog("IM page: 提取到联系方式", contact);
+
+        if (contact.wechat || contact.phone) {
+          const existing = await storageGet(storageKey);
+          // 只在有已有数据时才合并保存（避免覆盖空白数据）
+          if (existing) {
+            existing.wechat = contact.wechat || existing.wechat || "";
+            existing.phone = contact.phone || existing.phone || "";
+            existing.sheetRow = createSheetRow(existing);
+            await storageSet(storageKey, existing);
+            foundContact = true;
+            debugLog("IM page: 联系方式已存入storage", { wechat: contact.wechat, phone: contact.phone });
+          } else {
+            debugLog("IM page: 尚无已有达人数据，跳过保存");
+          }
+        }
+        break;
+      }
+      await sleep(500);
+    }
+
+    if (foundContact) {
+      const existing = await storageGet(storageKey) || {};
+      const parts = [];
+      if (existing.wechat) parts.push("微信: " + existing.wechat);
+      if (existing.phone) parts.push("手机: " + existing.phone);
+      showSonner("✅ 已获取联系方式\n" + parts.join("\n"), "info");
+    }
+  }
+
   function mount() {
     if (isWeixinSheetPage()) {
       mountSheetAssistant();
@@ -1581,6 +1746,11 @@
     if (isTalentSquarePage()) {
       mountTalentSquareDuplicateCheck();
       return;
+    }
+
+    if (isImPage()) {
+      mountImPage();
+      // 不 return，继续走通用采集UI
     }
 
     const root = document.createElement("div");
