@@ -284,7 +284,10 @@
   }
 
   function cleanValue(value) {
-    return normalizeText(value)
+    let s = normalizeText(value);
+    // 数字类值（含千位分隔符逗号）原样保留，不做分隔符截断
+    if (/^[¥￥]?\d[\d,.]*(?:\s*[万亿kKwW%元件单人笔个次+]{0,4})?$/.test(s)) return s;
+    return s
       .replace(/[，,。；;].*$/, "")
       .replace(/\s{2,}.*/, "")
       .trim();
@@ -449,39 +452,52 @@
     return nearbyMatch ? nearbyMatch[1] : "";
   }
 
-  function extractLiveVideoMetrics() {
-    // Extract structured metrics from w-[25%] containers visible in the detail page
-    // 直播带货 is visible by default, 短视频 becomes visible after tab click
-    const result = {
-      liveSales: "",
-      liveAvgAmount: "",
-      liveAvgViewers: "",
-      liveTotalShows: "",
-      videoSales: "",
-      videoAvgAmount: "",
-      videoAvgLikes: "",
-      videoTotalVideos: ""
+  async function extractLiveVideoMetrics() {
+    const labelMap = {
+      "直播销售额": "liveSales",
+      "场均成交额": "liveAvgAmount",
+      "场均观看人数": "liveAvgViewers",
+      "总带货场次": "liveTotalShows",
+      "视频销售额": "videoSales",
+      "条均成交额": "videoAvgAmount",
+      "条均点赞数": "videoAvgLikes",
+      "总带货条数": "videoTotalVideos"
     };
-    const metricBoxes = querySelectorAllDeep("div");
-    for (const box of metricBoxes) {
-      if (!isVisible(box) || box.closest(`#${ROOT_ID}`)) continue;
-      const cls = String(box.className || "");
-      if (!cls.includes("w-[25%]") || !cls.includes("h-[94px]")) continue;
-      const children = Array.from(box.children);
-      if (children.length < 2) continue;
-      const label = cleanValue(children[0].textContent || "");
-      const value = cleanValue(children[1].textContent || "");
-      switch (label) {
-        case "直播销售额": result.liveSales = value; break;
-        case "场均成交额": result.liveAvgAmount = value; break;
-        case "场均观看人数": result.liveAvgViewers = value; break;
-        case "总带货场次": result.liveTotalShows = value; break;
-        case "视频销售额": result.videoSales = value; break;
-        case "条均成交额": result.videoAvgAmount = value; break;
-        case "条均点赞数": result.videoAvgLikes = value; break;
-        case "总带货条数": result.videoTotalVideos = value; break;
+
+    function scanDOM() {
+      const result = {
+        liveSales: "", liveAvgAmount: "", liveAvgViewers: "", liveTotalShows: "",
+        videoSales: "", videoAvgAmount: "", videoAvgLikes: "", videoTotalVideos: ""
+      };
+      const metricBoxes = querySelectorAllDeep("div");
+      for (const box of metricBoxes) {
+        if (!isVisible(box) || box.closest(`#${ROOT_ID}`)) continue;
+        const cls = String(box.className || "");
+        if (!cls.includes("w-[25%]") || !cls.includes("h-[94px]")) continue;
+        const children = Array.from(box.children);
+        if (children.length < 2) continue;
+        const label = cleanValue(children[0].textContent || "");
+        const value = cleanValue(children[1].textContent || "");
+        const key = labelMap[label];
+        if (key) result[key] = value;
       }
+      return result;
     }
+
+    // 首次扫描
+    let result = scanDOM();
+
+    // 如果直播带货全部为空，等待页面渲染后重试（最多3次）
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const hasLive = result.liveSales || result.liveAvgAmount ||
+                      result.liveAvgViewers || result.liveTotalShows;
+      const hasVideo = result.videoSales || result.videoAvgAmount ||
+                       result.videoAvgLikes || result.videoTotalVideos;
+      if (hasLive || hasVideo) break;
+      await sleep(600);
+      result = scanDOM();
+    }
+
     return result;
   }
 
@@ -529,13 +545,13 @@
     const cooperationMethod = findCooperationMethods();
 
     // Extract 直播带货 metrics (visible by default)
-    const liveMetrics = extractLiveVideoMetrics();
+    const liveMetrics = await extractLiveVideoMetrics();
 
     // Switch to 短视频带货 tab and extract
     let videoMetrics = { videoSales: "", videoAvgAmount: "", videoAvgLikes: "", videoTotalVideos: "" };
     const switched = await clickChannelTab("短视频带货");
     if (switched) {
-      videoMetrics = extractLiveVideoMetrics();
+      videoMetrics = await extractLiveVideoMetrics();
       // Switch back to 直播带货 tab (restore default UI)
       await clickChannelTab("直播带货");
     }
@@ -787,6 +803,40 @@
     return scoreToGrade(total);
   }
 
+  // ─── Sonner 风格弹窗 ──────────────────────────────
+  function showSonner(message, type) {
+    type = type || "info";
+    const bgColor = type === "warning" ? "#f97316" : type === "error" ? "#ef4444" : "#3b82f6";
+    const icon = type === "warning" ? "⚠️" : type === "error" ? "✖" : "ℹ️";
+    const id = "cia-sonner-" + Date.now();
+    const sonner = document.createElement("div");
+    sonner.id = id;
+    sonner.style.cssText =
+      "position:fixed;bottom:100px;left:50%;transform:translateX(-50%);" +
+      "z-index:999999;display:flex;align-items:center;gap:10px;" +
+      "padding:14px 20px;border-radius:10px;background:#1c1c1e;color:#fff;" +
+      "font-size:14px;line-height:1.4;max-width:420px;box-shadow:0 16px 48px rgba(0,0,0,0.3);" +
+      "border-left:4px solid " + bgColor + ";" +
+      "animation:ciaSonnerIn 0.3s ease-out;";
+    sonner.innerHTML =
+      '<span style="font-size:18px;flex-shrink:0;">' + icon + '</span>' +
+      '<span>' + message.replace(/\n/g, '<br>') + '</span>';
+    // 注入关键帧动画
+    if (!document.getElementById("cia-sonner-style")) {
+      const style = document.createElement("style");
+      style.id = "cia-sonner-style";
+      style.textContent =
+        "@keyframes ciaSonnerIn{from{opacity:0;transform:translateX(-50%) translateY(20px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}" +
+        "@keyframes ciaSonnerOut{from{opacity:1;transform:translateX(-50%) translateY(0)}to{opacity:0;transform:translateX(-50%) translateY(20px)}}";
+      document.head.appendChild(style);
+    }
+    document.body.appendChild(sonner);
+    setTimeout(() => {
+      sonner.style.animation = "ciaSonnerOut 0.3s ease-in forwards";
+      setTimeout(() => sonner.remove(), 350);
+    }, 5000);
+  }
+
   function updateGradeCircles() {
     const sales = (document.querySelector("#cia-sales-amount")?.value || "").trim();
     const avgOrder = (document.querySelector("#cia-live-avg-amount")?.value || "").trim();
@@ -808,6 +858,14 @@
       set(c4, calcComprehensiveGrade(g1, g2, g3));
     } else if (c4) {
       set(c4, "--");
+      // ─── Sonner 提示：缺少数据无法计算达人等级 ──
+      const missing = [];
+      if (!sales) missing.push("带货销售额");
+      if (!avgOrder) missing.push("场均成交额");
+      if (!score) missing.push("达人评分");
+      let msg = "❌ 无法自动计算" + /* 达人等级 */ "\n";
+      msg += "缺" + missing.join("、") + "，请手动填写【达人等级】和【综合达人评分】";
+      showSonner(msg, "warning");
     }
   }
 
@@ -1316,6 +1374,19 @@
     await storageSet(storageKey, payload);
     await storageSet(storageKey + "_autoFill", true);
     await copyText(payload.sheetRow).catch(() => { });
+
+    // ─── 检查达人等级是否已计算 ──
+    const salesGrade = info.salesAmount ? getSalesGrade(info.salesAmount) : null;
+    const avgGrade = info.liveAvgAmount ? getAvgOrderGrade(info.liveAvgAmount) : null;
+    const scoreGrade = info.score ? getScoreGrade(info.score) : null;
+    if (!salesGrade || !avgGrade || !scoreGrade) {
+      const missing = [];
+      if (!info.salesAmount) missing.push("带货销售额");
+      if (!info.liveAvgAmount) missing.push("场均成交额");
+      if (!info.score) missing.push("达人评分");
+      const msg = "❌ 缺少" + missing.join("、") + "，请到表格中手动填写【达人等级】";
+      showSonner(msg, "warning");
+    }
 
     const sheetWindow = window.open(followSheetUrl, "_blank");
 
