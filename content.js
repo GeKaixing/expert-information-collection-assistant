@@ -1560,18 +1560,38 @@
       if (isImPage()) {
         // IM 页面：直接用 storage 已有数据，不解析 DOM
         info = await storageGet(storageKey) || {};
-        console.log("[CIA Debug] IM页 storage加载", JSON.stringify({
-          nickname: info.nickname,
-          salesAmount: info.salesAmount,
-          liveAvgAmount: info.liveAvgAmount,
-          hasWechat: !!info.wechat,
-          hasPhone: !!info.phone,
-          keys: Object.keys(info)
-        }));
-        // 补充联系方式（mountImPage 可能已经合并进来了）
-        const contactInfo = extractContactFromPopover();
+        console.log("[CIA Debug] IM页 storage加载 完整dump", JSON.stringify({
+          ...info,
+          sheetRowPreview: (info.sheetRow || "").substring(0, 80),
+          keyCount: Object.keys(info).length
+        }, null, 2));
+
+        // 先尝试从 popover 提取
+        let contactInfo = extractContactFromPopover();
+        debugLog("togglePanel IM: 首次popover提取", contactInfo);
         if (contactInfo.wechat && !info.wechat) info.wechat = contactInfo.wechat;
         if (contactInfo.phone && !info.phone) info.phone = contactInfo.phone;
+
+        // 如果 storage 和 popover 都没拿到联系方式，主动点击查看联系方式
+        if (!info.wechat && !info.phone) {
+          const link = findContactLink();
+          if (link) {
+            debugLog("togglePanel IM: 重新点击查看联系方式按钮");
+            try {
+              link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+            } catch (e) {
+              link.click();
+            }
+            await sleep(800);
+            contactInfo = extractContactFromPopover();
+            if (contactInfo.wechat && !info.wechat) info.wechat = contactInfo.wechat;
+            if (contactInfo.phone && !info.phone) info.phone = contactInfo.phone;
+            debugLog("togglePanel IM: 联系方式提取结果", contactInfo);
+            if (contactInfo.wechat || contactInfo.phone) {
+              await saveContactToStorage(contactInfo);
+            }
+          }
+        }
       } else {
         info = await extractCreatorInfo();
         console.log("[CIA Debug] 达人页提取", JSON.stringify({
@@ -1613,6 +1633,8 @@
       }
 
       showDuplicateWarning(dupInfo);
+
+      console.log("[CIA Debug] 表单赋值前 info.wechat=%s info.phone=%s", info.wechat, info.phone);
 
       form.querySelector("#cia-nickname").value = info.nickname;
       form.querySelector("#cia-wechat").value = info.wechat;
@@ -1669,34 +1691,88 @@
   }
 
   function extractContactFromPopover() {
-    // 尝试多种方式从 popover 中提取微信号和手机号
-    const popoverDesc = document.querySelector('.weui-desktop-popover__desc');
-    if (!popoverDesc) return { wechat: "", phone: "" };
+    // 基于真实 DOM 结构提取联系方式
+    // 结构: .contact-popover__item > i(class包含wechat/call) + span.contact-popover__value(有值) / .contact-popover__empty(暂无)
 
-    const text = popoverDesc.textContent || "";
     let wechat = "", phone = "";
 
-    // 方式1: 带标签的微信号 "微信号：xxx"
-    const labelMatch = text.match(/(?:微信号|微信)[：:]\s*(\S+?)(?:\s|$|手机)/);
-    if (labelMatch) wechat = labelMatch[1].replace(/[，,。；;]/g, "").trim();
+    // 查找所有 contact-popover__item
+    const items = document.querySelectorAll('.contact-popover__item');
+    for (const item of items) {
+      const icon = item.querySelector('i');
+      if (!icon) continue;
 
-    // 方式2: 裸 wxid_ 格式
-    if (!wechat) {
-      const wxidMatch = text.match(/\b(wxid_[a-zA-Z0-9]{6,32})\b/);
-      if (wxidMatch) wechat = wxidMatch[1];
+      const iconClass = icon.className || '';
+
+      // 微信号条目：含 wechat 图标的
+      if (iconClass.includes('wechat')) {
+        const valueEl = item.querySelector('.contact-popover__value');
+        if (valueEl) wechat = valueEl.textContent.trim();
+        // valueEl 不存在表示 "暂无"，wechat 保持 ""
+      }
+
+      // 手机号码条目：含 call-on 图标的
+      if (iconClass.includes('call')) {
+        const valueEl = item.querySelector('.contact-popover__value');
+        if (valueEl) phone = valueEl.textContent.trim();
+      }
     }
-
-    // 方式3: 裸微信号（字母数字混合，长度6-30，排除纯数字）
-    if (!wechat) {
-      const rawMatch = text.match(/\b([a-zA-Z][a-zA-Z0-9_-]{5,29})\b/);
-      if (rawMatch) wechat = rawMatch[1];
-    }
-
-    // 手机号
-    const phoneMatch = text.match(/(1[3-9]\d{9})/);
-    if (phoneMatch) phone = phoneMatch[1];
 
     return { wechat, phone };
+  }
+
+  function findContactLink() {
+    // 多种策略查找"查看联系方式"按钮
+    // 策略1: DOM 选择器（不用 isVisible 过滤——按钮可能在过渡动画中）
+    let el = document.querySelector('a.kf-link.contact-link');
+    if (el) return el;
+
+    // 策略2: 所有可点击元素中包含"查看联系方式"的
+    el = Array.from(document.querySelectorAll('a, button, div, span, [role="button"]')).find(n =>
+      (n.textContent || '').includes('查看联系方式') &&
+      !n.closest('#creator-info-assistant-root')
+    );
+    if (el) return el;
+
+    // 策略3: 任何以"联系"开头且自身文本较短的可点击元素
+    el = Array.from(document.querySelectorAll('a, button, div, span, [role="button"]')).find(n => {
+      const text = (n.textContent || '').trim();
+      return /^联系/.test(text) && text.length <= 6 &&
+        !n.closest('#creator-info-assistant-root');
+    });
+    if (el) return el;
+
+    // 策略4: 任何 weui 样式的"联系"按钮（weui-desktop-btn 等）
+    el = Array.from(document.querySelectorAll('[class*="weui"]')).find(n => {
+      const text = (n.textContent || '').trim();
+      return (text === '联系' || text === '查看联系方式') &&
+        !n.closest('#creator-info-assistant-root');
+    });
+    if (el) return el;
+
+    return null;
+  }
+
+  /** 保存联系方式到 storage（有已有数据则合并，无则新建） */
+  async function saveContactToStorage(contact) {
+    const existing = await storageGet(storageKey);
+    if (existing) {
+      existing.wechat = contact.wechat || existing.wechat || "";
+      existing.phone = contact.phone || existing.phone || "";
+      existing.sheetRow = createSheetRow(existing);
+      await storageSet(storageKey, existing);
+      debugLog("IM page: 联系方式已合并存入storage", { wechat: contact.wechat, phone: contact.phone });
+    } else {
+      const newData = {
+        wechat: contact.wechat || "",
+        phone: contact.phone || "",
+        sourceUrl: location.href,
+        capturedAt: new Date().toLocaleString()
+      };
+      newData.sheetRow = createSheetRow(newData);
+      await storageSet(storageKey, newData);
+      debugLog("IM page: 联系方式已存入新记录", { wechat: contact.wechat, phone: contact.phone });
+    }
   }
 
   async function mountImPage() {
@@ -1705,11 +1781,22 @@
     // 先等页面渲染完成
     await sleep(1500);
 
+    // 如果 popover 已经显示，直接提取（不需要找按钮）
+    if (document.querySelector('.contact-popover')) {
+      const contact = extractContactFromPopover();
+      debugLog("IM page: popover 已存在，直接提取", contact);
+      if (contact.wechat || contact.phone) {
+        await saveContactToStorage(contact);
+      }
+      return;
+    }
+
     let foundContact = false;
+    debugLog("IM page: 开始轮询查找联系方式按钮");
     for (let attempt = 0; attempt < 25; attempt++) {
-      const contactLink = document.querySelector('a.kf-link.contact-link');
-      if (contactLink && isVisible(contactLink)) {
-        debugLog("IM page: 找到查看联系方式按钮，准备点击");
+      const contactLink = findContactLink();
+      if (contactLink) {
+        debugLog("IM page: 找到查看联系方式按钮", { tag: contactLink.tagName, text: contactLink.textContent?.trim() });
 
         // 点击弹出popover
         try {
@@ -1733,22 +1820,16 @@
         debugLog("IM page: 提取到联系方式", contact);
 
         if (contact.wechat || contact.phone) {
-          const existing = await storageGet(storageKey);
-          // 只在有已有数据时才合并保存（避免覆盖空白数据）
-          if (existing) {
-            existing.wechat = contact.wechat || existing.wechat || "";
-            existing.phone = contact.phone || existing.phone || "";
-            existing.sheetRow = createSheetRow(existing);
-            await storageSet(storageKey, existing);
-            foundContact = true;
-            debugLog("IM page: 联系方式已存入storage", { wechat: contact.wechat, phone: contact.phone });
-          } else {
-            debugLog("IM page: 尚无已有达人数据，跳过保存");
-          }
+          await saveContactToStorage(contact);
+          foundContact = true;
         }
         break;
       }
       await sleep(500);
+    }
+
+    if (!foundContact) {
+      debugLog("IM page: 轮询结束，未找到联系方式按钮");
     }
   }
 
@@ -1818,6 +1899,22 @@
       createField("cia-video-avg-likes", "短视频带货-条均点赞数", "", "例如：0"),
       createField("cia-video-total-videos", "短视频带货-总带货条数", "", "例如：0")
     );
+
+    // ── 手动编辑表单自动保存到storage ──
+    let _ciaFormSaveTimer = null;
+    form.addEventListener('input', () => {
+      clearTimeout(_ciaFormSaveTimer);
+      _ciaFormSaveTimer = setTimeout(async () => {
+        const formValues = readFormInfo();
+        const stored = await storageGet(storageKey) || {};
+        const merged = { ...stored, ...formValues };
+        const hasData = Object.values(formValues).some(v => v);
+        if (!hasData) return;
+        merged.sheetRow = createSheetRow(merged);
+        await storageSet(storageKey, merged);
+        updateGradeCircles();
+      }, 500);
+    });
 
     const actions = document.createElement("div");
     actions.className = "cia-actions";
