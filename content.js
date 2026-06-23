@@ -1394,6 +1394,8 @@
     await storageSet(storageKey, payload);
     await storageSet(storageKey + "_autoFill", true);
     await copyText(payload.sheetRow).catch(() => { });
+    // 等待 storage 跨标签页传播，避免新标签页读不到 _autoFill
+    await sleep(500);
 
     // ─── 检查达人等级是否已计算 ──
     const salesGrade = info.salesAmount ? getSalesGrade(info.salesAmount) : null;
@@ -1505,7 +1507,13 @@
 
     // Auto-fill when opened from 添加到达人跟进表
     (async () => {
-      const autoFill = await storageGet(storageKey + "_autoFill");
+      // 轮询 _autoFill 标记（最多等 6 秒，跨标签页 storage 传播需要时间）
+      let autoFill = false;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        autoFill = await storageGet(storageKey + "_autoFill");
+        if (autoFill) break;
+        await sleep(200);
+      }
       if (autoFill) {
         await storageSet(storageKey + "_autoFill", false);
         // Wait for sheet DOM key element to appear
@@ -1617,12 +1625,37 @@
         }
       }
 
-      if (isDuplicate) {
+      // ── 达人广场详情页：每次点击采集先清空旧联系方式 ──
+      const isFinderDetail = location.hostname === "store.weixin.qq.com" &&
+        location.pathname === "/shop/findersquare/finder-detail";
+      if (isFinderDetail) {
+        // 清除 merge 进来的上个达人的联系方式，从当前页重新提取
         info.wechat = "";
         info.phone = "";
+        debugLog("togglePanel finder-detail: 已清空旧联系方式，准备从 popover 重新提取");
       }
 
-      // IM 页面不写回 storage（只读显示，避免污染已有数据）
+      // ── 非 IM 页：尝试点击"联系"弹出 popover 提取联系方式 ──
+      if (!isImPage() && !isWeixinSheetPage()) {
+        const link = findContactLink();
+        if (link && (!info.wechat || !info.phone)) {
+          debugLog("togglePanel: 点击查看联系方式按钮", { tag: link.tagName, text: (link.textContent || "").trim() });
+          try {
+            link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+          } catch (e) {
+            link.click();
+          }
+          await sleep(800);
+          const contactInfo = extractContactFromPopover();
+          if (contactInfo.wechat && !info.wechat) info.wechat = contactInfo.wechat;
+          if (contactInfo.phone && !info.phone) info.phone = contactInfo.phone;
+          if (contactInfo.wechat || contactInfo.phone) {
+            debugLog("togglePanel: popover 提取到联系方式", contactInfo);
+          }
+        }
+      }
+
+      // ── 存储保存 ──
       if (!isImPage()) {
         console.log("[CIA Debug] 保存到storage", JSON.stringify({
           nickname: info.nickname,
@@ -1630,6 +1663,12 @@
           liveAvgAmount: info.liveAvgAmount
         }));
         await saveLatestInfo(info);
+      }
+
+      // 重复检测：仅清空表单显示
+      if (isDuplicate) {
+        info.wechat = "";
+        info.phone = "";
       }
 
       showDuplicateWarning(dupInfo);
